@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useCRM } from "@/lib/store";
 import {
+  buildSmsUrl,
   buildWhatsAppUrl,
   formatMoney,
   formatTime,
@@ -49,7 +50,51 @@ export function TodayView({ onNavigate }: TodayViewProps) {
   );
   const overdueTotal = overdueInvoices.reduce((sum, i) => sum + i.amountCents, 0);
 
-  const handleSendWhatsApp = (item: FollowUpItem) => {
+  const handleSendWhatsApp = async (item: FollowUpItem) => {
+    const template = state.templates.find((t) => t.trigger === item.trigger);
+    const channel = template?.channel ?? "whatsapp";
+
+    if (channel === "sms") {
+      window.open(buildSmsUrl(item.customerPhone, item.message), "_self");
+      logMessage({
+        customerId: item.customerId,
+        channel: "sms",
+        triggerType: item.trigger,
+        status: "sent",
+        idempotencyKey: item.id,
+        preview: item.message,
+      });
+      notify(`SMS opened for ${item.customerName.split(" ")[0]}`);
+      return;
+    }
+
+    try {
+      const res = await fetch("/api/whatsapp/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          to: item.customerPhone,
+          message: item.message,
+          idempotencyKey: item.id,
+        }),
+      });
+      const data = (await res.json()) as { mode?: string; waUrl?: string };
+      if (data.mode === "cloud_api" && res.ok) {
+        logMessage({
+          customerId: item.customerId,
+          channel: "whatsapp",
+          triggerType: item.trigger,
+          status: "sent",
+          idempotencyKey: item.id,
+          preview: item.message,
+        });
+        notify(`Sent via WhatsApp API to ${item.customerName.split(" ")[0]}`);
+        return;
+      }
+    } catch {
+      // Fallback seamlessly to wa.me deep link
+    }
+
     const url = buildWhatsAppUrl(item.customerPhone, item.message);
     window.open(url, "_blank", "noopener,noreferrer");
     logMessage({

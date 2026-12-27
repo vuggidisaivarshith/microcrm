@@ -2,10 +2,21 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { LogIn, MessageSquare, Moon, Plus, RotateCcw, Store, Trash2, Wand2 } from "lucide-react";
+import {
+  Eye,
+  LogIn,
+  MessageSquare,
+  Moon,
+  Play,
+  Plus,
+  RotateCcw,
+  Store,
+  Trash2,
+  Wand2,
+} from "lucide-react";
 import { useCRM } from "@/lib/store";
-import { formatMoney, formatShortDate, formatTime, slugify } from "@/lib/format";
-import type { Workspace } from "@/lib/types";
+import { formatMoney, formatShortDate, formatTime, renderTemplate, slugify } from "@/lib/format";
+import type { MessageChannel, Workspace } from "@/lib/types";
 
 interface AutomationsViewProps {
   onOpenOnboarding?: () => void;
@@ -31,6 +42,42 @@ export function AutomationsView({ onOpenOnboarding }: AutomationsViewProps) {
   const [svcName, setSvcName] = useState("");
   const [svcDuration, setSvcDuration] = useState("45");
   const [svcPrice, setSvcPrice] = useState("500");
+  const [logFilter, setLogFilter] = useState<"all" | "sent" | "skipped" | "failed">("all");
+  const [testingRun, setTestingRun] = useState(false);
+
+  const handleTestAutomationRun = async () => {
+    setTestingRun(true);
+    try {
+      const res = await fetch("/api/automations/run", { method: "POST" });
+      const data = (await res.json()) as {
+        mode?: string;
+        sent?: number;
+        skipped?: number;
+        note?: string;
+      };
+      notify(
+        data.mode === "cloud_api"
+          ? `Automation run: ${data.sent ?? 0} sent, ${data.skipped ?? 0} skipped`
+          : "Dry-run OK (connect .env.local for live cron sends)"
+      );
+    } catch {
+      notify("Could not reach automation runner");
+    } finally {
+      setTestingRun(false);
+    }
+  };
+
+  const sampleVars = {
+    name: state.customers[0]?.name.split(" ")[0] || "Priya",
+    business: state.workspace.name,
+    service: state.services[0]?.name || "Appointment",
+    date: "tomorrow",
+    time: "4:30 PM",
+    invoice: state.invoices[0]?.invoiceNumber || "INV-101",
+    amount: formatMoney(state.services[0]?.priceCents || 120000, state.workspace.currency),
+    dueDate: "today",
+    link: `https://pocketdesk.app/book/${state.workspace.slug}`,
+  };
 
   const handleAddService = (e: React.FormEvent) => {
     e.preventDefault();
@@ -112,6 +159,18 @@ export function AutomationsView({ onOpenOnboarding }: AutomationsViewProps) {
           </div>
 
           {/* Template Cards */}
+          <div className="flex justify-end">
+            <button
+              type="button"
+              disabled={testingRun}
+              onClick={handleTestAutomationRun}
+              className="h-9 px-3.5 rounded-xl bg-white border border-gray-200 hover:bg-gray-50 text-xs font-semibold text-gray-800 flex items-center gap-1.5 disabled:opacity-60"
+            >
+              <Play className="w-3.5 h-3.5 text-teal-700" />
+              {testingRun ? "Running..." : "Test Cron Runner"}
+            </button>
+          </div>
+
           {state.templates.map((tpl) => (
             <div
               key={tpl.id}
@@ -122,23 +181,35 @@ export function AutomationsView({ onOpenOnboarding }: AutomationsViewProps) {
                   <div className="font-semibold text-sm text-gray-900">{tpl.label}</div>
                   <div className="text-xs text-gray-500 mt-0.5">{tpl.description}</div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    updateTemplate(tpl.id, { enabled: !tpl.enabled });
-                    notify(`${tpl.label} ${tpl.enabled ? "paused" : "enabled"}`);
-                  }}
-                  aria-pressed={tpl.enabled}
-                  className={`w-12 h-7 rounded-full transition relative shrink-0 ${
-                    tpl.enabled ? "bg-teal-700" : "bg-gray-300"
-                  }`}
-                >
-                  <span
-                    className={`absolute top-1 w-5 h-5 rounded-full bg-white shadow transition-transform ${
-                      tpl.enabled ? "left-6" : "left-1"
+                <div className="flex items-center gap-2 shrink-0">
+                  <select
+                    value={tpl.channel}
+                    onChange={(e) =>
+                      updateTemplate(tpl.id, { channel: e.target.value as MessageChannel })
+                    }
+                    className="h-7 px-2 rounded-lg border border-gray-200 bg-gray-50 text-[11px] font-medium text-gray-700"
+                  >
+                    <option value="whatsapp">WhatsApp</option>
+                    <option value="sms">SMS</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      updateTemplate(tpl.id, { enabled: !tpl.enabled });
+                      notify(`${tpl.label} ${tpl.enabled ? "paused" : "enabled"}`);
+                    }}
+                    aria-pressed={tpl.enabled}
+                    className={`w-12 h-7 rounded-full transition relative shrink-0 ${
+                      tpl.enabled ? "bg-teal-700" : "bg-gray-300"
                     }`}
-                  />
-                </button>
+                  >
+                    <span
+                      className={`absolute top-1 w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                        tpl.enabled ? "left-6" : "left-1"
+                      }`}
+                    />
+                  </button>
+                </div>
               </div>
               <textarea
                 rows={3}
@@ -146,15 +217,29 @@ export function AutomationsView({ onOpenOnboarding }: AutomationsViewProps) {
                 onChange={(e) => updateTemplate(tpl.id, { body: e.target.value })}
                 className="w-full p-3 rounded-xl bg-gray-50 border border-gray-200 focus:outline-none focus:ring-2 focus:ring-teal-600 text-xs text-gray-800 leading-relaxed"
               />
-              <div className="flex flex-wrap gap-1.5 text-[10px] text-gray-500">
-                <span>Variables:</span>
+              <div className="flex flex-wrap gap-1.5 text-[10px] text-gray-500 items-center">
+                <span>Insert:</span>
                 {["{name}", "{business}", "{service}", "{date}", "{time}", "{amount}", "{link}"].map(
                   (v) => (
-                    <code key={v} className="px-1.5 py-0.5 rounded bg-gray-100 text-gray-700">
+                    <button
+                      key={v}
+                      type="button"
+                      onClick={() =>
+                        updateTemplate(tpl.id, { body: `${tpl.body}${tpl.body.endsWith(" ") ? "" : " "}${v}` })
+                      }
+                      className="px-1.5 py-0.5 rounded bg-gray-100 hover:bg-teal-50 hover:text-teal-800 text-gray-700 font-mono transition"
+                    >
                       {v}
-                    </code>
+                    </button>
                   )
                 )}
+              </div>
+              <div className="rounded-xl bg-emerald-50/60 border border-emerald-100 p-2.5 text-[11px] text-emerald-950">
+                <div className="flex items-center gap-1 font-semibold text-emerald-800 mb-0.5">
+                  <Eye className="w-3 h-3" />
+                  Live preview ({tpl.channel.toUpperCase()})
+                </div>
+                {renderTemplate(tpl.body, sampleVars)}
               </div>
             </div>
           ))}
@@ -392,35 +477,64 @@ export function AutomationsView({ onOpenOnboarding }: AutomationsViewProps) {
       )}
 
       {section === "logs" && (
-        <div className="space-y-2.5">
-          {state.messageLogs.length === 0 ? (
+        <div className="space-y-3">
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            {(["all", "sent", "skipped", "failed"] as const).map((status) => (
+              <button
+                key={status}
+                type="button"
+                onClick={() => setLogFilter(status)}
+                className={`h-8 px-3.5 rounded-full text-xs font-medium capitalize border transition ${
+                  logFilter === status
+                    ? "bg-gray-900 text-white border-gray-900"
+                    : "bg-white text-gray-600 border-gray-200 hover:bg-gray-50"
+                }`}
+              >
+                {status}
+              </button>
+            ))}
+          </div>
+          {state.messageLogs.filter((l) => logFilter === "all" || l.status === logFilter).length === 0 ? (
             <div className="bg-white rounded-2xl border border-gray-200 p-8 text-center text-sm text-gray-500">
-              No messages sent yet.
+              No messages in this filter.
             </div>
           ) : (
-            state.messageLogs.map((log) => {
-              const customer = getCustomer(log.customerId);
-              return (
-                <div
-                  key={log.id}
-                  className="bg-white rounded-2xl border border-gray-200 p-3.5 space-y-1.5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-gray-900">
-                      <MessageSquare className="w-3.5 h-3.5 text-[#16a34a]" />
-                      {customer?.name ?? "Customer"}
-                      <span className="text-[10px] font-medium uppercase px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">
-                        {log.triggerType.replace(/_/g, " ")}
+            state.messageLogs
+              .filter((l) => logFilter === "all" || l.status === logFilter)
+              .map((log) => {
+                const customer = getCustomer(log.customerId);
+                return (
+                  <div
+                    key={log.id}
+                    className="bg-white rounded-2xl border border-gray-200 p-3.5 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-xs font-semibold text-gray-900 flex-wrap">
+                        <MessageSquare className="w-3.5 h-3.5 text-[#16a34a]" />
+                        {customer?.name ?? "Customer"}
+                        <span className="text-[10px] font-medium uppercase px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">
+                          {log.triggerType.replace(/_/g, " ")}
+                        </span>
+                        <span
+                          className={`text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full ${
+                            log.status === "sent"
+                              ? "bg-emerald-50 text-emerald-700"
+                              : log.status === "failed"
+                              ? "bg-rose-50 text-rose-700"
+                              : "bg-amber-50 text-amber-700"
+                          }`}
+                        >
+                          {log.status}
+                        </span>
+                      </div>
+                      <span className="text-[11px] text-gray-400 shrink-0">
+                        {formatShortDate(log.sentAt)}, {formatTime(log.sentAt)}
                       </span>
                     </div>
-                    <span className="text-[11px] text-gray-400">
-                      {formatShortDate(log.sentAt)}, {formatTime(log.sentAt)}
-                    </span>
+                    <p className="text-xs text-gray-600 line-clamp-2">{log.preview}</p>
                   </div>
-                  <p className="text-xs text-gray-600 line-clamp-2">{log.preview}</p>
-                </div>
-              );
-            })
+                );
+              })
           )}
         </div>
       )}
