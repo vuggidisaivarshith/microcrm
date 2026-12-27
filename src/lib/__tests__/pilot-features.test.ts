@@ -4,6 +4,7 @@ import {
   generateRecurringDates,
   generateRescheduleToken,
   getLabels,
+  isWithinRescheduleCutoff,
 } from "../format.ts";
 
 test("getLabels returns universal defaults and respects custom business labels", () => {
@@ -52,4 +53,10 @@ test("generateRescheduleToken produces unique URL-safe tokens", () => {
   const b = generateRescheduleToken();
   assert.match(a, /^mng-[a-z0-9]+$/);
   assert.notEqual(a, b);
+});
+
+test("isWithinRescheduleCutoff blocks changes inside the cutoff window", () => {
+  const now = new Date("2026-12-27T10:00:00.000Z");
+  assert.equal(isWithinRescheduleCutoff("2026-12-27T11:30:00.000Z", 2, now), true);
+  assert.equal(isWithinRescheduleCutoff("2026-12-27T13:00:00.000Z", 2, now), false);
 });

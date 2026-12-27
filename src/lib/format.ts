@@ -245,6 +245,15 @@ export function generateRescheduleToken(): string {
   return `mng-${ts}${rand}`;
 }
 
+export function isWithinRescheduleCutoff(
+  startAtIso: string,
+  cutoffHours = 2,
+  now: Date = new Date()
+): boolean {
+  const diffMs = new Date(startAtIso).getTime() - now.getTime();
+  return diffMs < cutoffHours * 3600 * 1000;
+}
+
 export function generateRecurringDates(
   startAtIso: string,
   cadence: RecurrenceCadence = "none"

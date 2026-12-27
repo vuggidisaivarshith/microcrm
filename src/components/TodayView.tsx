@@ -51,6 +51,44 @@ export function TodayView({ onNavigate }: TodayViewProps) {
   );
   const overdueTotal = overdueInvoices.reduce((sum, i) => sum + i.amountCents, 0);
 
+  // End-of-Day Summary Metrics
+  const tomorrowDate = new Date(now);
+  tomorrowDate.setDate(tomorrowDate.getDate() + 1);
+  const todayRevenue = state.invoices
+    .filter((i) => i.status === "paid" && i.paidAt && isSameDay(new Date(i.paidAt), now))
+    .reduce((sum, i) => sum + i.amountCents, 0);
+  const todayExpenses = (state.expenses ?? [])
+    .filter((e) => e.spentOn === todayStr)
+    .reduce((sum, e) => sum + e.amountCents, 0);
+  const todayNoShows = state.bookings.filter(
+    (b) => isSameDay(new Date(b.startAt), now) && b.status === "no_show"
+  ).length;
+  const pendingDeposits = state.bookings.filter(
+    (b) => b.status === "confirmed" && b.depositStatus === "pending"
+  ).length;
+  const tomorrowFirstBooking = state.bookings
+    .filter((b) => isSameDay(new Date(b.startAt), tomorrowDate) && b.status === "confirmed")
+    .sort((a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime())[0];
+
+  const handleSendEodSummary = () => {
+    const first = tomorrowFirstBooking
+      ? `${formatTime(tomorrowFirstBooking.startAt)} (${getCustomer(tomorrowFirstBooking.customerId)?.name ?? "Client"})`
+      : "None scheduled";
+    const summaryText =
+      `📊 ${state.workspace.name} — End of Day (${todayStr})\n` +
+      `• Revenue collected: ${formatMoney(todayRevenue, state.workspace.currency)}\n` +
+      `• Expenses today: ${formatMoney(todayExpenses, state.workspace.currency)}\n` +
+      `• No-shows: ${todayNoShows}\n` +
+      `• Pending deposits: ${pendingDeposits}\n` +
+      `• Tomorrow's first booking: ${first}`;
+    if (state.workspace.phone) {
+      window.open(buildWhatsAppUrl(state.workspace.phone, summaryText), "_blank", "noopener,noreferrer");
+    } else {
+      navigator.clipboard?.writeText(summaryText).catch(() => {});
+    }
+    notify("End-of-day summary ready!");
+  };
+
   const handleSendWhatsApp = async (item: FollowUpItem) => {
     const template = state.templates.find((t) => t.trigger === item.trigger);
     const channel = template?.channel ?? "whatsapp";
@@ -435,6 +473,50 @@ export function TodayView({ onNavigate }: TodayViewProps) {
           </div>
         </section>
       )}
+      {/* End of Day Summary Card */}
+      <section className="bg-white rounded-2xl border border-gray-200 p-4 shadow-xs space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-gray-900">End of Day Summary</h2>
+            <p className="text-[11px] text-gray-500">
+              Tomorrow&apos;s first:{" "}
+              {tomorrowFirstBooking
+                ? `${formatTime(tomorrowFirstBooking.startAt)} · ${getCustomer(tomorrowFirstBooking.customerId)?.name ?? "Client"}`
+                : "None scheduled"}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleSendEodSummary}
+            className="h-8 px-3 rounded-lg bg-[#25D366]/10 hover:bg-[#25D366]/20 text-[#15803d] text-[11px] font-semibold flex items-center gap-1"
+          >
+            <MessageCircle className="w-3.5 h-3.5" />
+            Send to Self
+          </button>
+        </div>
+        <div className="grid grid-cols-4 gap-2 text-center">
+          <div className="rounded-xl bg-emerald-50/70 py-2 px-1">
+            <div className="text-[10px] text-emerald-700 font-medium">Revenue</div>
+            <div className="text-xs font-bold text-emerald-900 truncate">
+              {formatMoney(todayRevenue, state.workspace.currency)}
+            </div>
+          </div>
+          <div className="rounded-xl bg-rose-50/70 py-2 px-1">
+            <div className="text-[10px] text-rose-700 font-medium">Expenses</div>
+            <div className="text-xs font-bold text-rose-900 truncate">
+              {formatMoney(todayExpenses, state.workspace.currency)}
+            </div>
+          </div>
+          <div className="rounded-xl bg-amber-50/70 py-2 px-1">
+            <div className="text-[10px] text-amber-700 font-medium">No-shows</div>
+            <div className="text-xs font-bold text-amber-900">{todayNoShows}</div>
+          </div>
+          <div className="rounded-xl bg-sky-50/70 py-2 px-1">
+            <div className="text-[10px] text-sky-700 font-medium">Deposits</div>
+            <div className="text-xs font-bold text-sky-900">{pendingDeposits}</div>
+          </div>
+        </div>
+      </section>
     </div>
   );
 }

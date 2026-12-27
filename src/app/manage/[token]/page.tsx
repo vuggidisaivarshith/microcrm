@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { ArrowLeft, CalendarClock, CheckCircle2, Sparkles, XCircle } from "lucide-react";
 import { useCRM } from "@/lib/store";
-import { formatDateWithDay, formatTime, toLocalDateTimeInputValue } from "@/lib/format";
+import { formatDateWithDay, formatTime, isWithinRescheduleCutoff, toLocalDateTimeInputValue } from "@/lib/format";
 
 function ManageBookingContent() {
   const params = useParams<{ token: string }>();
@@ -114,35 +114,49 @@ function ManageBookingContent() {
                   </div>
                 </div>
 
-                <form onSubmit={handleReschedule} className="space-y-3">
-                  <label className="block text-xs font-semibold text-gray-700">
-                    Pick a new date &amp; time
-                  </label>
-                  <input
-                    required
-                    type="datetime-local"
-                    value={newDateTime}
-                    onChange={(e) => setNewDateTime(e.target.value)}
-                    className="w-full h-11 px-3 rounded-xl border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
-                  />
-                  <button
-                    type="submit"
-                    className="w-full h-11 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold flex items-center justify-center gap-2"
-                  >
-                    <CalendarClock className="w-4 h-4" />
-                    Reschedule Booking
-                  </button>
-                </form>
+                {localBooking && isWithinRescheduleCutoff(localBooking.startAt, 2) ? (
+                  <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-2">
+                    <div className="font-semibold">Self-service changes closed</div>
+                    <p>
+                      This appointment is less than 2 hours away. Please call{" "}
+                      <span className="font-semibold">{state.workspace.name}</span> directly
+                      {state.workspace.phone ? ` at ${state.workspace.phone}` : ""} to update your
+                      slot.
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    <form onSubmit={handleReschedule} className="space-y-3">
+                      <label className="block text-xs font-semibold text-gray-700">
+                        Pick a new date &amp; time
+                      </label>
+                      <input
+                        required
+                        type="datetime-local"
+                        value={newDateTime}
+                        onChange={(e) => setNewDateTime(e.target.value)}
+                        className="w-full h-11 px-3 rounded-xl border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
+                      />
+                      <button
+                        type="submit"
+                        className="w-full h-11 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold flex items-center justify-center gap-2"
+                      >
+                        <CalendarClock className="w-4 h-4" />
+                        Reschedule Booking
+                      </button>
+                    </form>
 
-                {localBooking.status !== "cancelled" && (
-                  <button
-                    type="button"
-                    onClick={handleCancel}
-                    className="w-full h-10 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold flex items-center justify-center gap-1.5"
-                  >
-                    <XCircle className="w-4 h-4" />
-                    Cancel Appointment
-                  </button>
+                    {localBooking.status !== "cancelled" && (
+                      <button
+                        type="button"
+                        onClick={handleCancel}
+                        className="w-full h-10 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold flex items-center justify-center gap-1.5"
+                      >
+                        <XCircle className="w-4 h-4" />
+                        Cancel Appointment
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
             )}

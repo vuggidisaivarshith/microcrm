@@ -190,6 +190,14 @@ export function AppShell() {
               {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
           </div>
+          <a
+            href={`https://github.com/vuggidisaivarshith/microcrm/issues/new?title=${encodeURIComponent(`Feedback from ${state.workspace.name}`)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full h-8 rounded-lg text-[11px] text-gray-400 hover:text-teal-700 hover:bg-gray-50 flex items-center justify-center transition"
+          >
+            Report Issue / Request Feature
+          </a>
         </div>
       </aside>
 

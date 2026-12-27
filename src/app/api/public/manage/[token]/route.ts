@@ -1,5 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdminClient } from "@/lib/supabase/admin";
+import { isWithinRescheduleCutoff } from "@/lib/format";
+
+const manageRateMap = new Map<string, { count: number; resetAt: number }>();
+
+function checkManageRateLimit(ip: string, limit = 10, windowMs = 10 * 60 * 1000): boolean {
+  const now = Date.now();
+  const entry = manageRateMap.get(ip);
+  if (!entry || now > entry.resetAt) {
+    manageRateMap.set(ip, { count: 1, resetAt: now + windowMs });
+    return true;
+  }
+  if (entry.count >= limit) return false;
+  entry.count += 1;
+  return true;
+}
 
 /**
  * GET /api/public/manage/[token]
@@ -62,6 +77,14 @@ export async function PATCH(
   req: NextRequest,
   context: { params: Promise<{ token: string }> }
 ) {
+  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+  if (!checkManageRateLimit(ip)) {
+    return NextResponse.json(
+      { error: "Too many requests. Please try again in a few minutes." },
+      { status: 429 }
+    );
+  }
+
   const { token } = await context.params;
   const body = (await req.json()) as { action?: "reschedule" | "cancel"; startAt?: string };
   const supabase = getSupabaseAdminClient();
@@ -77,6 +100,13 @@ export async function PATCH(
 
   if (!booking) {
     return NextResponse.json({ error: "Booking not found" }, { status: 404 });
+  }
+
+  if (isWithinRescheduleCutoff(booking.start_at, 2)) {
+    return NextResponse.json(
+      { error: "Self-service changes are closed within 2 hours of the appointment. Please call the business directly." },
+      { status: 409 }
+    );
   }
 
   if (body.action === "cancel") {

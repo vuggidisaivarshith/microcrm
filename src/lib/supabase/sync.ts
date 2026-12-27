@@ -12,34 +12,41 @@ import type {
 import { getSupabaseBrowserClient } from "./client";
 
 const MUTATIONS_KEY = "pocketdesk_pending_mutations_v1";
+const DEAD_LETTER_KEY = "pocketdesk_dead_letter_v1";
+const MAX_RETRIES = 3;
 
-export type PendingMutation =
+export type PendingMutation = (
   | { op: "upsert"; table: string; row: Record<string, unknown> }
-  | { op: "delete"; table: string; id: string };
+  | { op: "delete"; table: string; id: string }
+) & { attempts?: number; lastError?: string };
 
-function readQueue(): PendingMutation[] {
+function readJsonList<T>(key: string): T[] {
   if (typeof window === "undefined") return [];
   try {
-    const raw = window.localStorage.getItem(MUTATIONS_KEY);
-    return raw ? (JSON.parse(raw) as PendingMutation[]) : [];
+    const raw = window.localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T[]) : [];
   } catch {
     return [];
   }
 }
 
-function writeQueue(items: PendingMutation[]) {
+function writeJsonList<T>(key: string, items: T[]) {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(MUTATIONS_KEY, JSON.stringify(items));
+    window.localStorage.setItem(key, JSON.stringify(items));
   } catch {
     // ignore quota
   }
 }
 
+export function getDeadLetterMutations(): PendingMutation[] {
+  return readJsonList<PendingMutation>(DEAD_LETTER_KEY);
+}
+
 export function enqueueMutation(m: PendingMutation) {
-  const q = readQueue();
-  q.push(m);
-  writeQueue(q);
+  const q = readJsonList<PendingMutation>(MUTATIONS_KEY);
+  q.push({ ...m, attempts: m.attempts ?? 0 });
+  writeJsonList(MUTATIONS_KEY, q);
 }
 
 export async function runOrQueueMutation(m: PendingMutation): Promise<boolean> {
@@ -59,21 +66,31 @@ export async function runOrQueueMutation(m: PendingMutation): Promise<boolean> {
       if (error) throw error;
     }
     return true;
-  } catch {
-    enqueueMutation(m);
+  } catch (err) {
+    enqueueMutation({
+      ...m,
+      attempts: (m.attempts ?? 0) + 1,
+      lastError: err instanceof Error ? err.message : "Sync failed",
+    });
     return false;
   }
 }
 
-export async function flushPendingMutations(): Promise<{ flushed: number; remaining: number }> {
-  const queue = readQueue();
-  if (queue.length === 0) return { flushed: 0, remaining: 0 };
+export async function flushPendingMutations(): Promise<{
+  flushed: number;
+  remaining: number;
+  deadLettered: number;
+}> {
+  const queue = readJsonList<PendingMutation>(MUTATIONS_KEY);
+  if (queue.length === 0) return { flushed: 0, remaining: 0, deadLettered: 0 };
 
   const supabase = getSupabaseBrowserClient();
-  if (!supabase) return { flushed: 0, remaining: queue.length };
+  if (!supabase) return { flushed: 0, remaining: queue.length, deadLettered: 0 };
 
   const remaining: PendingMutation[] = [];
+  const deadLetter = readJsonList<PendingMutation>(DEAD_LETTER_KEY);
   let flushed = 0;
+  let deadLettered = 0;
 
   for (const m of queue) {
     try {
@@ -85,13 +102,25 @@ export async function flushPendingMutations(): Promise<{ flushed: number; remain
         if (error) throw error;
       }
       flushed += 1;
-    } catch {
-      remaining.push(m);
+    } catch (err) {
+      const nextAttempts = (m.attempts ?? 0) + 1;
+      const failed: PendingMutation = {
+        ...m,
+        attempts: nextAttempts,
+        lastError: err instanceof Error ? err.message : "Sync failed",
+      };
+      if (nextAttempts >= MAX_RETRIES) {
+        deadLetter.push(failed);
+        deadLettered += 1;
+      } else {
+        remaining.push(failed);
+      }
     }
   }
 
-  writeQueue(remaining);
-  return { flushed, remaining: remaining.length };
+  writeJsonList(MUTATIONS_KEY, remaining);
+  if (deadLettered > 0) writeJsonList(DEAD_LETTER_KEY, deadLetter.slice(-50));
+  return { flushed, remaining: remaining.length, deadLettered };
 }
 
 // --- Typed Write Helpers ---

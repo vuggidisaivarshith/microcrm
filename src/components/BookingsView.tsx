@@ -263,6 +263,38 @@ export function BookingsView({ onNewBooking }: BookingsViewProps) {
             </button>
           )}
 
+          {bk.status === "confirmed" && bk.depositStatus === "pending" && Boolean(bk.depositAmountCents) && (
+            <button
+              type="button"
+              onClick={() => {
+                updateBooking(bk.id, { depositStatus: "paid" });
+                notify("Deposit marked paid");
+              }}
+              className="h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition"
+            >
+              Mark Deposit Paid
+            </button>
+          )}
+
+          {bk.status === "confirmed" && bk.recurrenceGroupId && (
+            <button
+              type="button"
+              onClick={() => {
+                const futureSeries = state.bookings.filter(
+                  (item) =>
+                    item.recurrenceGroupId === bk.recurrenceGroupId &&
+                    item.status === "confirmed" &&
+                    new Date(item.startAt).getTime() >= new Date(bk.startAt).getTime()
+                );
+                futureSeries.forEach((item) => updateBookingStatus(item.id, "cancelled"));
+                notify(`Cancelled ${futureSeries.length} booking(s) in series`);
+              }}
+              className="h-9 px-2.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-medium transition"
+            >
+              Cancel Series
+            </button>
+          )}
+
           {bk.status === "confirmed" && (
             <>
               <button
