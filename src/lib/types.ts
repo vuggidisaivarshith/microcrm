@@ -1,6 +1,6 @@
 export type CustomerStatus = "lead" | "booked" | "done" | "repeat";
 
-export type BookingStatus = "confirmed" | "completed" | "cancelled";
+export type BookingStatus = "confirmed" | "completed" | "cancelled" | "no_show";
 
 export type InvoiceStatus = "draft" | "sent" | "paid" | "overdue";
 
@@ -9,7 +9,8 @@ export type TemplateTrigger =
   | "reminder_24h"
   | "post_visit_review"
   | "invoice_due"
-  | "win_back_30d";
+  | "win_back_30d"
+  | "no_show_recovery";
 
 export type MessageChannel = "whatsapp" | "sms";
 

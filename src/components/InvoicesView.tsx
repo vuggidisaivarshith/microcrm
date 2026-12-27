@@ -89,6 +89,23 @@ export function InvoicesView({}: InvoicesViewProps) {
   const totalBilled = collected + pending + overdue;
   const collectedPct = totalBilled > 0 ? Math.round((collected / totalBilled) * 100) : 0;
 
+  // Monthly revenue & repeat-client snapshot
+  const nowDate = new Date();
+  const thisMonthKey = `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, "0")}`;
+  const prevMonthDate = new Date(nowDate.getFullYear(), nowDate.getMonth() - 1, 1);
+  const lastMonthKey = `${prevMonthDate.getFullYear()}-${String(prevMonthDate.getMonth() + 1).padStart(2, "0")}`;
+  const thisMonthRev = state.invoices
+    .filter((i) => i.status === "paid" && (i.paidAt || i.createdAt).startsWith(thisMonthKey))
+    .reduce((sum, i) => sum + i.amountCents, 0);
+  const lastMonthRev = state.invoices
+    .filter((i) => i.status === "paid" && (i.paidAt || i.createdAt).startsWith(lastMonthKey))
+    .reduce((sum, i) => sum + i.amountCents, 0);
+  const repeatClients = state.customers.filter((c) => c.status === "repeat").length;
+  const repeatPct =
+    state.customers.length > 0
+      ? Math.round((repeatClients / state.customers.length) * 100)
+      : 0;
+
   const filtered = state.invoices.filter((i) => {
     if (filter === "all") return true;
     if (filter === "overdue")
@@ -299,6 +316,26 @@ export function InvoicesView({}: InvoicesViewProps) {
             </div>
           </div>
         )}
+      </div>
+
+      {/* 2-Metric Growth Snapshot */}
+      <div className="grid grid-cols-2 gap-3">
+        <div className="bg-white rounded-2xl border border-gray-200 p-3.5 shadow-xs">
+          <div className="text-[11px] text-gray-500 font-medium">This Month vs Last</div>
+          <div className="text-lg font-bold text-gray-900 mt-0.5">
+            {formatMoney(thisMonthRev, state.workspace.currency)}
+          </div>
+          <div className="text-[11px] text-gray-400">
+            Last month: {formatMoney(lastMonthRev, state.workspace.currency)}
+          </div>
+        </div>
+        <div className="bg-white rounded-2xl border border-gray-200 p-3.5 shadow-xs">
+          <div className="text-[11px] text-gray-500 font-medium">Repeat Clients</div>
+          <div className="text-lg font-bold text-teal-700 mt-0.5">{repeatPct}%</div>
+          <div className="text-[11px] text-gray-400">
+            {repeatClients} of {state.customers.length} customers
+          </div>
+        </div>
       </div>
 
       {/* Filters */}

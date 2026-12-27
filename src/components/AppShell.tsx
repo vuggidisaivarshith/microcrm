@@ -7,9 +7,11 @@ import {
   Home,
   Link2,
   LogIn,
+  Moon,
   Plus,
   ReceiptText,
   Settings2,
+  Sun,
   Users,
   Sparkles,
 } from "lucide-react";
@@ -33,12 +35,51 @@ const NAV_ITEMS: { id: AppTab; label: string; icon: React.ComponentType<{ classN
 ];
 
 export function AppShell() {
-  const { state, hydrated, toast, notify, followUps, getOrigin } = useCRM();
+  const { state, hydrated, dataSource, toast, toastAction, notify, followUps, getOrigin } = useCRM();
   const [tab, setTab] = useState<AppTab>("today");
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [quickAddMode, setQuickAddMode] = useState<QuickAddMode>("menu");
   const [presetCustomerId, setPresetCustomerId] = useState<string | undefined>(undefined);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [darkMode, setDarkMode] = useState(false);
+
+  // Hydrate dark mode preference
+  React.useEffect(() => {
+    const saved = window.localStorage.getItem("pocketdesk_theme");
+    const isDark = saved === "dark";
+    setDarkMode(isDark);
+    document.documentElement.classList.toggle("dark", isDark);
+  }, []);
+
+  const toggleDarkMode = () => {
+    setDarkMode((prev) => {
+      const next = !prev;
+      document.documentElement.classList.toggle("dark", next);
+      window.localStorage.setItem("pocketdesk_theme", next ? "dark" : "light");
+      return next;
+    });
+  };
+
+  // Keyboard shortcut: press `N` to open Quick Add
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (
+        (e.key === "n" || e.key === "N") &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !(e.target instanceof HTMLInputElement) &&
+        !(e.target instanceof HTMLTextAreaElement) &&
+        !(e.target instanceof HTMLSelectElement)
+      ) {
+        e.preventDefault();
+        setQuickAddMode("menu");
+        setQuickAddOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const openQuickAdd = (mode: QuickAddMode = "menu", customerId?: string) => {
     setQuickAddMode(mode);
@@ -132,13 +173,23 @@ export function AppShell() {
             <Link2 className="w-3.5 h-3.5" />
             Copy Booking Link
           </button>
-          <Link
-            href="/login"
-            className="w-full h-9 rounded-xl text-gray-500 hover:bg-gray-50 hover:text-gray-900 text-xs font-medium flex items-center justify-center gap-1.5 transition"
-          >
-            <LogIn className="w-3.5 h-3.5" />
-            Cloud Sign In
-          </Link>
+          <div className="flex items-center justify-between gap-2 px-1">
+            <Link
+              href="/login"
+              className="flex-1 h-9 rounded-xl text-gray-500 hover:bg-gray-50 hover:text-gray-900 text-xs font-medium flex items-center gap-1.5 px-2 transition"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              {dataSource === "supabase" ? "Cloud Synced" : "Cloud Sign In"}
+            </Link>
+            <button
+              type="button"
+              onClick={toggleDarkMode}
+              title={darkMode ? "Switch to light mode" : "Switch to dark mode"}
+              className="w-9 h-9 rounded-xl border border-gray-200 hover:bg-gray-50 flex items-center justify-center text-gray-600"
+            >
+              {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+          </div>
         </div>
       </aside>
 
@@ -156,7 +207,15 @@ export function AppShell() {
               </div>
             </div>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={toggleDarkMode}
+              aria-label="Toggle dark mode"
+              className="w-9 h-9 rounded-full hover:bg-gray-100 flex items-center justify-center text-gray-600"
+            >
+              {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
             <button
               type="button"
               onClick={copyBookingLink}
@@ -264,10 +323,19 @@ export function AppShell() {
         onClose={() => setOnboardingOpen(false)}
       />
 
-      {/* Toast Notification */}
+      {/* Toast Notification with Optional Undo Action */}
       {toast && (
-        <div className="fixed left-1/2 -translate-x-1/2 bottom-24 md:bottom-6 z-50 px-4 py-2.5 rounded-full bg-gray-900 text-white text-xs font-medium shadow-lg whitespace-nowrap">
-          {toast}
+        <div className="fixed left-1/2 -translate-x-1/2 bottom-24 md:bottom-6 z-50 px-4 py-2.5 rounded-full bg-gray-900 text-white text-xs font-medium shadow-lg flex items-center gap-3 whitespace-nowrap">
+          <span>{toast}</span>
+          {toastAction && (
+            <button
+              type="button"
+              onClick={toastAction.onClick}
+              className="text-teal-300 hover:text-teal-200 font-bold underline underline-offset-2"
+            >
+              {toastAction.label}
+            </button>
+          )}
         </div>
       )}
     </div>

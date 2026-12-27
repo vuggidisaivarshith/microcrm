@@ -40,6 +40,7 @@ export function BookingsView({ onNewBooking }: BookingsViewProps) {
   const {
     state,
     updateBookingStatus,
+    updateBooking,
     rescheduleBooking,
     addInvoice,
     getCustomer,
@@ -59,6 +60,7 @@ export function BookingsView({ onNewBooking }: BookingsViewProps) {
   );
   const [rescheduleTarget, setRescheduleTarget] = useState<Booking | null>(null);
   const [rescheduleValue, setRescheduleValue] = useState("");
+  const [rescheduleNotes, setRescheduleNotes] = useState("");
 
   const publicUrl = `${getOrigin()}/book/${state.workspace.slug}`;
   const weekDays = useMemo(() => getWeekDays(selectedDate), [selectedDate]);
@@ -134,6 +136,7 @@ export function BookingsView({ onNewBooking }: BookingsViewProps) {
   const openReschedule = (bk: Booking) => {
     setRescheduleTarget(bk);
     setRescheduleValue(toLocalDateTimeInputValue(new Date(bk.startAt)));
+    setRescheduleNotes(bk.notes || "");
   };
 
   const rescheduleDurationMin = rescheduleTarget
@@ -161,7 +164,8 @@ export function BookingsView({ onNewBooking }: BookingsViewProps) {
     e.preventDefault();
     if (!rescheduleTarget || !rescheduleValue) return;
     rescheduleBooking(rescheduleTarget.id, new Date(rescheduleValue).toISOString());
-    notify("Booking rescheduled");
+    updateBooking(rescheduleTarget.id, { notes: rescheduleNotes.trim() });
+    notify("Booking updated");
     setRescheduleTarget(null);
   };
 
@@ -188,10 +192,12 @@ export function BookingsView({ onNewBooking }: BookingsViewProps) {
                     ? "bg-emerald-50 text-emerald-700"
                     : bk.status === "cancelled"
                     ? "bg-rose-50 text-rose-700"
+                    : bk.status === "no_show"
+                    ? "bg-amber-50 text-amber-800"
                     : "bg-sky-50 text-sky-700"
                 }`}
               >
-                {bk.status}
+                {bk.status.replace("_", " ")}
               </span>
               {bk.source === "public_link" && (
                 <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-purple-50 text-purple-700">
@@ -239,7 +245,17 @@ export function BookingsView({ onNewBooking }: BookingsViewProps) {
                 className="h-9 px-3 rounded-xl border border-gray-200 hover:bg-gray-50 text-gray-700 text-xs font-medium flex items-center gap-1 transition"
               >
                 <CalendarClock className="w-3.5 h-3.5" />
-                Reschedule
+                Edit
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  updateBookingStatus(bk.id, "no_show");
+                  notify("Marked no-show — recovery nudge added to Today");
+                }}
+                className="h-9 px-3 rounded-xl border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-medium transition"
+              >
+                No-Show
               </button>
               <button
                 type="button"
@@ -247,6 +263,7 @@ export function BookingsView({ onNewBooking }: BookingsViewProps) {
                   updateBookingStatus(bk.id, "cancelled");
                   notify("Booking cancelled");
                 }}
+                title="Cancel booking"
                 className="h-9 px-2.5 rounded-xl border border-gray-200 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 text-gray-500 text-xs font-medium flex items-center gap-1 transition"
               >
                 <X className="w-3.5 h-3.5" />
@@ -254,7 +271,7 @@ export function BookingsView({ onNewBooking }: BookingsViewProps) {
             </>
           )}
 
-          {bk.status === "cancelled" && (
+          {(bk.status === "cancelled" || bk.status === "no_show") && (
             <button
               type="button"
               onClick={() => openReschedule(bk)}
@@ -577,11 +594,22 @@ export function BookingsView({ onNewBooking }: BookingsViewProps) {
                 </div>
               )}
 
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-1">Notes</label>
+                <textarea
+                  rows={2}
+                  value={rescheduleNotes}
+                  onChange={(e) => setRescheduleNotes(e.target.value)}
+                  placeholder="Optional booking notes..."
+                  className="w-full p-3 rounded-xl border border-gray-300 focus:outline-none focus:ring-2 focus:ring-teal-600 text-sm"
+                />
+              </div>
+
               <button
                 type="submit"
                 className="w-full h-11 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-semibold text-sm transition"
               >
-                Save New Time
+                Save Changes
               </button>
             </form>
           </div>

@@ -38,7 +38,53 @@ export function CustomersView({
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<CustomerStatus | "all">("all");
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editPhone, setEditPhone] = useState("");
+  const [editTags, setEditTags] = useState("");
+  const [editNotes, setEditNotes] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  // Keyboard shortcut: press `/` to focus customer search
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (
+        e.key === "/" &&
+        !(e.target instanceof HTMLInputElement) &&
+        !(e.target instanceof HTMLTextAreaElement)
+      ) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const startEditCustomer = (c: Customer) => {
+    setEditingId(c.id);
+    setEditName(c.name);
+    setEditPhone(c.phone);
+    setEditTags(c.tags.join(", "));
+    setEditNotes(c.notes);
+  };
+
+  const saveEditCustomer = (e: React.FormEvent, id: string) => {
+    e.preventDefault();
+    if (!editName.trim() || !editPhone.trim()) return;
+    updateCustomer(id, {
+      name: editName.trim(),
+      phone: editPhone.trim(),
+      tags: editTags
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean),
+      notes: editNotes.trim(),
+    });
+    setEditingId(null);
+    notify("Customer updated");
+  };
 
   const handleImportCsv = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -218,9 +264,10 @@ export function CustomersView({
       <div className="relative">
         <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
         <input
+          ref={searchInputRef}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search name, phone, or tag..."
+          placeholder="Search name, phone, or tag... (press /)"
           className="w-full h-11 pl-10 pr-4 rounded-2xl bg-white border border-gray-200 focus:outline-none focus:ring-2 focus:ring-teal-600 text-sm"
         />
       </div>
@@ -332,7 +379,67 @@ export function CustomersView({
                 {/* Expanded Inline Controls */}
                 {expanded && (
                   <div className="mt-3 pt-3 border-t border-dashed border-gray-200 space-y-3">
-                    {c.notes && <p className="text-xs text-gray-600">{c.notes}</p>}
+                    {editingId === c.id ? (
+                      <form onSubmit={(e) => saveEditCustomer(e, c.id)} className="space-y-2.5">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <input
+                            required
+                            value={editName}
+                            onChange={(e) => setEditName(e.target.value)}
+                            placeholder="Name"
+                            className="h-9 px-3 rounded-lg border border-gray-300 text-xs"
+                          />
+                          <input
+                            required
+                            value={editPhone}
+                            onChange={(e) => setEditPhone(e.target.value)}
+                            placeholder="Phone"
+                            className="h-9 px-3 rounded-lg border border-gray-300 text-xs"
+                          />
+                        </div>
+                        <input
+                          value={editTags}
+                          onChange={(e) => setEditTags(e.target.value)}
+                          placeholder="Tags (comma separated)"
+                          className="w-full h-9 px-3 rounded-lg border border-gray-300 text-xs"
+                        />
+                        <textarea
+                          rows={2}
+                          value={editNotes}
+                          onChange={(e) => setEditNotes(e.target.value)}
+                          placeholder="Notes"
+                          className="w-full p-2.5 rounded-lg border border-gray-300 text-xs"
+                        />
+                        <div className="flex gap-2">
+                          <button
+                            type="submit"
+                            className="h-8 px-3 rounded-lg bg-teal-700 text-white text-xs font-semibold"
+                          >
+                            Save
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingId(null)}
+                            className="h-8 px-3 rounded-lg border border-gray-200 text-xs font-medium text-gray-600"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </form>
+                    ) : (
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="text-xs text-gray-600">
+                          {c.notes || "No notes yet."}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => startEditCustomer(c)}
+                          className="text-xs font-semibold text-teal-700 hover:underline shrink-0"
+                        >
+                          Edit
+                        </button>
+                      </div>
+                    )}
                     <div>
                       <div className="text-[11px] font-medium text-gray-500 mb-1.5">
                         Update status

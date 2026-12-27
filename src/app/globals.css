@@ -1,15 +1,52 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 :root {
   --background: #f8f9fa;
   --foreground: #111827;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+html.dark {
+  --background: #0b1120;
+  --foreground: #f1f5f9;
+  color-scheme: dark;
+}
+
+html.dark body {
+  background: #0b1120;
+  color: #f1f5f9;
+}
+
+html.dark .bg-\[\#f8f9fa\] {
+  background-color: #0b1120;
+}
+
+html.dark .bg-white {
+  background-color: #111827;
+  color: #f1f5f9;
+}
+
+html.dark .bg-gray-50 {
+  background-color: #1e293b;
+}
+
+html.dark .border-gray-200,
+html.dark .border-gray-100 {
+  border-color: #1f2937;
+}
+
+html.dark .text-gray-900 {
+  color: #f8fafc;
+}
+
+html.dark .text-gray-700,
+html.dark .text-gray-600 {
+  color: #cbd5e1;
+}
+
+html.dark .text-gray-500,
+html.dark .text-gray-400 {
+  color: #94a3b8;
 }
 
 html,

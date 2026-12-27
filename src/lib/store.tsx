@@ -20,6 +20,7 @@ import type {
 } from "./types";
 import { createSeedState } from "./seed";
 import { VERTICAL_PRESETS } from "./verticals";
+import { loadWorkspaceFromSupabase } from "./supabase/sync";
 import {
   formatDateWithDay,
   formatMoney,
@@ -38,11 +39,19 @@ function uid(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
+interface ToastState {
+  message: string;
+  undoLabel?: string;
+  onUndo?: () => void;
+}
+
 interface CRMContextValue {
   state: CRMState;
   hydrated: boolean;
+  dataSource: "local" | "supabase";
   toast: string | null;
-  notify: (msg: string) => void;
+  toastAction: { label: string; onClick: () => void } | null;
+  notify: (msg: string, undo?: () => void) => void;
   quietHoursActive: boolean;
   followUps: FollowUpItem[];
   // Customers
@@ -69,6 +78,7 @@ interface CRMContextValue {
     source?: "owner" | "public_link";
   }) => Booking;
   updateBookingStatus: (id: string, status: BookingStatus) => void;
+  updateBooking: (id: string, patch: Partial<Booking>) => void;
   rescheduleBooking: (id: string, startAt: string) => void;
   // Invoices
   addInvoice: (input: {
@@ -137,27 +147,47 @@ const EMPTY_STATE: CRMState = {
 export function CRMProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<CRMState>(EMPTY_STATE);
   const [hydrated, setHydrated] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const [dataSource, setDataSource] = useState<"local" | "supabase">("local");
+  const [toastState, setToastState] = useState<ToastState | null>(null);
+  const toastTimerRef = React.useRef<number | null>(null);
 
-  // Hydrate from localStorage (or seed sample data) on client mount
+  // Hydrate from Supabase (if signed in) or localStorage (or seed sample data) on client mount
   useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as CRMState;
-        if (parsed && parsed.workspace && Array.isArray(parsed.customers)) {
-          setState(parsed);
-        } else {
+    let cancelled = false;
+    (async () => {
+      try {
+        const remote = await loadWorkspaceFromSupabase();
+        if (!cancelled && remote) {
+          setState(remote);
+          setDataSource("supabase");
+          setHydrated(true);
+          return;
+        }
+      } catch {
+        // Fall through cleanly to localStorage demo mode
+      }
+
+      try {
+        const raw = window.localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as CRMState;
+          if (parsed && parsed.workspace && Array.isArray(parsed.customers)) {
+            if (!cancelled) setState(parsed);
+          } else if (!cancelled) {
+            setState(createSeedState());
+          }
+        } else if (!cancelled) {
           setState(createSeedState());
         }
-      } else {
-        setState(createSeedState());
+      } catch {
+        if (!cancelled) setState(createSeedState());
+      } finally {
+        if (!cancelled) setHydrated(true);
       }
-    } catch {
-      setState(createSeedState());
-    } finally {
-      setHydrated(true);
-    }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Persist to localStorage after hydration
@@ -185,11 +215,17 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener("storage", onStorage);
   }, []);
 
-  const notify = (msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => {
-      setToast((prev) => (prev === msg ? null : prev));
-    }, 2800);
+  const notify = (msg: string, undo?: () => void) => {
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    setToastState({
+      message: msg,
+      undoLabel: undo ? "Undo" : undefined,
+      onUndo: undo,
+    });
+    toastTimerRef.current = window.setTimeout(
+      () => setToastState(null),
+      undo ? 5000 : 2800
+    );
   };
 
   const getOrigin = () =>
@@ -219,13 +255,26 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
     }));
   };
 
+  const updateBooking: CRMContextValue["updateBooking"] = (id, patch) => {
+    setState((prev) => ({
+      ...prev,
+      bookings: prev.bookings.map((b) => (b.id === id ? { ...b, ...patch } : b)),
+    }));
+  };
+
   const deleteCustomer: CRMContextValue["deleteCustomer"] = (id) => {
+    const snapshot = state;
     setState((prev) => ({
       ...prev,
       customers: prev.customers.filter((c) => c.id !== id),
       bookings: prev.bookings.filter((b) => b.customerId !== id),
       invoices: prev.invoices.filter((inv) => inv.customerId !== id),
     }));
+    const target = snapshot.customers.find((c) => c.id === id);
+    notify(`Deleted ${target?.name ?? "customer"}`, () => {
+      setState(snapshot);
+      notify("Customer restored");
+    });
   };
 
   const addService: CRMContextValue["addService"] = (input) => {
@@ -382,10 +431,16 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
   };
 
   const deleteInvoice: CRMContextValue["deleteInvoice"] = (id) => {
+    const snapshot = state.invoices;
+    const target = snapshot.find((i) => i.id === id);
     setState((prev) => ({
       ...prev,
       invoices: prev.invoices.filter((inv) => inv.id !== id),
     }));
+    notify(`Deleted ${target?.invoiceNumber ?? "invoice"}`, () => {
+      setState((prev) => ({ ...prev, invoices: snapshot }));
+      notify("Invoice restored");
+    });
   };
 
   const updateTemplate: CRMContextValue["updateTemplate"] = (id, patch) => {
@@ -585,7 +640,38 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
       }
     }
 
-    // 4. 30-Day Win-Back Nudges
+    // 4. No-Show Recovery Nudges
+    const noShowTpl = tplMap.get("no_show_recovery");
+    if (noShowTpl?.enabled) {
+      for (const bk of state.bookings) {
+        if (bk.status !== "no_show") continue;
+        const customer = state.customers.find((c) => c.id === bk.customerId);
+        const service = state.services.find((s) => s.id === bk.serviceId);
+        if (!customer) continue;
+        const key = `noshow-${bk.id}`;
+        list.push({
+          id: key,
+          customerId: customer.id,
+          customerName: customer.name,
+          customerPhone: customer.phone,
+          trigger: "no_show_recovery",
+          triggerLabel: "No-Show Recovery",
+          priority: "high",
+          reason: `Missed ${service?.name ?? "appointment"} · ${formatShortDate(bk.startAt)}`,
+          message: renderTemplate(noShowTpl.body, {
+            name: customer.name.split(" ")[0],
+            business: state.workspace.name,
+            service: service?.name ?? "appointment",
+            link: `${origin}/book/${state.workspace.slug}`,
+          }),
+          optedOut: customer.optedOut,
+          alreadySent: sentKeys.has(key),
+          bookingId: bk.id,
+        });
+      }
+    }
+
+    // 5. 30-Day Win-Back Nudges
     const winTpl = tplMap.get("win_back_30d");
     if (winTpl?.enabled) {
       const thirtyDaysMs = 30 * 24 * 3600 * 1000;
@@ -633,7 +719,20 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
       value={{
         state,
         hydrated,
-        toast,
+        dataSource,
+        toast: toastState?.message ?? null,
+        toastAction:
+          toastState?.onUndo && toastState?.undoLabel
+            ? {
+                label: toastState.undoLabel,
+                onClick: () => {
+                  const fn = toastState.onUndo;
+                  if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+                  setToastState(null);
+                  fn?.();
+                },
+              }
+            : null,
         notify,
         quietHoursActive,
         followUps,
@@ -645,6 +744,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
         deleteService,
         addBooking,
         updateBookingStatus,
+        updateBooking,
         rescheduleBooking,
         addInvoice,
         updateInvoice,

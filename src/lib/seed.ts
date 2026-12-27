@@ -290,6 +290,15 @@ export function createSeedState(): CRMState {
         enabled: true,
         body: "Hi {name}, we miss you at {business}! It's been a month since your last visit. Book your next slot in 10 seconds: {link}",
       },
+      {
+        id: "tpl-noshow",
+        trigger: "no_show_recovery",
+        label: "No-Show Recovery",
+        description: "Polite message sent after a missed appointment to rebook.",
+        channel: "whatsapp",
+        enabled: true,
+        body: "Hi {name}, sorry we missed you for your {service} at {business} today! No worries—pick a new time here whenever you're ready: {link}",
+      },
     ],
     messageLogs: [
       {
