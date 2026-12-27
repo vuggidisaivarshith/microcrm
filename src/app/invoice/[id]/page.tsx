@@ -3,7 +3,7 @@
 import React, { Suspense } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowLeft, CheckCircle2, Copy, Printer, Smartphone, Sparkles } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Copy, ExternalLink, Printer, Smartphone, Sparkles } from "lucide-react";
 import { useCRM } from "@/lib/store";
 import { formatMoney, formatShortDate } from "@/lib/format";
 
@@ -114,11 +114,32 @@ function PublicInvoiceContent() {
               ))}
             </div>
 
-            <div className="flex items-center justify-between pt-4 border-t border-gray-200">
-              <span className="text-sm font-semibold text-gray-700">Total</span>
-              <span className="text-2xl font-bold text-gray-900">
-                {formatMoney(invoice.amountCents, state.workspace.currency)}
-              </span>
+            <div className="pt-4 border-t border-gray-200 space-y-1.5">
+              {Boolean(invoice.taxRatePct && invoice.taxRatePct > 0) && (() => {
+                const sub = invoice.items.reduce(
+                  (sum, it) => sum + it.qty * it.unitPriceCents,
+                  0
+                );
+                const tax = invoice.amountCents - sub;
+                return (
+                  <>
+                    <div className="flex justify-between text-xs text-gray-500">
+                      <span>Subtotal</span>
+                      <span>{formatMoney(sub, state.workspace.currency)}</span>
+                    </div>
+                    <div className="flex justify-between text-xs text-gray-500">
+                      <span>Tax ({invoice.taxRatePct}%)</span>
+                      <span>{formatMoney(tax, state.workspace.currency)}</span>
+                    </div>
+                  </>
+                );
+              })()}
+              <div className="flex items-center justify-between pt-1">
+                <span className="text-sm font-semibold text-gray-700">Total</span>
+                <span className="text-2xl font-bold text-gray-900">
+                  {formatMoney(invoice.amountCents, state.workspace.currency)}
+                </span>
+              </div>
             </div>
 
             {invoice.status === "paid" ? (
@@ -127,35 +148,48 @@ function PublicInvoiceContent() {
                 Thank you! This invoice has been paid in full.
               </div>
             ) : (
-              state.workspace.upiId && (
-                <div className="p-4 rounded-2xl bg-teal-50/70 border border-teal-200 space-y-3">
-                  <div className="flex items-center justify-between gap-3">
-                    <div>
-                      <div className="text-xs font-semibold text-teal-900">Pay via UPI</div>
-                      <div className="text-sm font-mono text-teal-800 mt-0.5">
-                        {state.workspace.upiId}
+              <div className="space-y-3">
+                {invoice.paymentUrl && !invoice.paymentUrl.startsWith("upi://") && (
+                  <a
+                    href={invoice.paymentUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full h-11 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold flex items-center justify-center gap-2 no-print"
+                  >
+                    <ExternalLink className="w-4 h-4" />
+                    Pay {formatMoney(invoice.amountCents, state.workspace.currency)} Online
+                  </a>
+                )}
+                {state.workspace.upiId && (
+                  <div className="p-4 rounded-2xl bg-teal-50/70 border border-teal-200 space-y-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <div className="text-xs font-semibold text-teal-900">Pay via UPI</div>
+                        <div className="text-sm font-mono text-teal-800 mt-0.5">
+                          {state.workspace.upiId}
+                        </div>
                       </div>
+                      <button
+                        type="button"
+                        onClick={copyUpi}
+                        className="h-9 px-3 rounded-xl bg-white border border-teal-200 hover:bg-teal-50 text-teal-800 text-xs font-semibold flex items-center gap-1.5 no-print"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        Copy
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={copyUpi}
-                      className="h-9 px-3 rounded-xl bg-white border border-teal-200 hover:bg-teal-50 text-teal-800 text-xs font-semibold flex items-center gap-1.5 no-print"
-                    >
-                      <Copy className="w-3.5 h-3.5" />
-                      Copy
-                    </button>
+                    {state.workspace.currency === "INR" && (
+                      <a
+                        href={`upi://pay?pa=${encodeURIComponent(state.workspace.upiId)}&pn=${encodeURIComponent(state.workspace.name)}&am=${(invoice.amountCents / 100).toFixed(2)}&cu=INR&tn=${encodeURIComponent(`Invoice ${invoice.invoiceNumber}`)}`}
+                        className="w-full h-11 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold flex items-center justify-center gap-2 no-print"
+                      >
+                        <Smartphone className="w-4 h-4" />
+                        Pay {formatMoney(invoice.amountCents, state.workspace.currency)} in UPI App
+                      </a>
+                    )}
                   </div>
-                  {state.workspace.currency === "INR" && (
-                    <a
-                      href={`upi://pay?pa=${encodeURIComponent(state.workspace.upiId)}&pn=${encodeURIComponent(state.workspace.name)}&am=${(invoice.amountCents / 100).toFixed(2)}&cu=INR&tn=${encodeURIComponent(`Invoice ${invoice.invoiceNumber}`)}`}
-                      className="w-full h-11 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold flex items-center justify-center gap-2 no-print"
-                    >
-                      <Smartphone className="w-4 h-4" />
-                      Pay {formatMoney(invoice.amountCents, state.workspace.currency)} in UPI App
-                    </a>
-                  )}
-                </div>
-              )
+                )}
+              </div>
             )}
 
             <p className="text-[11px] text-center text-gray-400">

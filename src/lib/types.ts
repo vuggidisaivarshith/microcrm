@@ -76,9 +76,11 @@ export interface Invoice {
   bookingId: string | null;
   invoiceNumber: string;
   items: InvoiceItem[];
+  taxRatePct?: number;
   amountCents: number;
   status: InvoiceStatus;
   dueDate: string; // YYYY-MM-DD
+  paymentUrl?: string | null;
   createdAt: string;
   paidAt: string | null;
 }

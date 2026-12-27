@@ -75,9 +75,11 @@ interface CRMContextValue {
     customerId: string;
     bookingId?: string | null;
     items: InvoiceItem[];
+    taxRatePct?: number;
     dueDate: string;
     status?: InvoiceStatus;
   }) => Invoice;
+  updateInvoice: (id: string, patch: Partial<Invoice>) => void;
   updateInvoiceStatus: (id: string, status: InvoiceStatus) => void;
   deleteInvoice: (id: string) => void;
   // Templates & Messages
@@ -323,10 +325,13 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
   };
 
   const addInvoice: CRMContextValue["addInvoice"] = (input) => {
-    const amountCents = input.items.reduce(
+    const subtotalCents = input.items.reduce(
       (sum, item) => sum + item.qty * item.unitPriceCents,
       0
     );
+    const taxRatePct = input.taxRatePct ?? 0;
+    const taxCents = Math.round(subtotalCents * (taxRatePct / 100));
+    const amountCents = subtotalCents + taxCents;
     const maxNum = state.invoices.reduce((max, inv) => {
       const m = inv.invoiceNumber.match(/(\d+)$/);
       return m ? Math.max(max, Number(m[1])) : max;
@@ -342,14 +347,23 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
       bookingId: input.bookingId ?? null,
       invoiceNumber: `INV-${maxNum + 1}`,
       items: input.items,
+      taxRatePct,
       amountCents,
       status: initialStatus,
       dueDate: input.dueDate,
+      paymentUrl: null,
       createdAt: new Date().toISOString(),
       paidAt: initialStatus === "paid" ? new Date().toISOString() : null,
     };
     setState((prev) => ({ ...prev, invoices: [invoice, ...prev.invoices] }));
     return invoice;
+  };
+
+  const updateInvoice: CRMContextValue["updateInvoice"] = (id, patch) => {
+    setState((prev) => ({
+      ...prev,
+      invoices: prev.invoices.map((inv) => (inv.id === id ? { ...inv, ...patch } : inv)),
+    }));
   };
 
   const updateInvoiceStatus: CRMContextValue["updateInvoiceStatus"] = (id, status) => {
@@ -633,6 +647,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
         updateBookingStatus,
         rescheduleBooking,
         addInvoice,
+        updateInvoice,
         updateInvoiceStatus,
         deleteInvoice,
         updateTemplate,
