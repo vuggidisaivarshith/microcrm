@@ -10,6 +10,7 @@ import {
   ArrowRight,
   Clock,
   ReceiptText,
+  Star,
 } from "lucide-react";
 import { useCRM } from "@/lib/store";
 import {
@@ -143,14 +144,34 @@ export function TodayView({ onNavigate }: TodayViewProps) {
           </p>
           <h1 className="text-2xl font-bold text-gray-900 mt-0.5">{greeting}</h1>
         </div>
-        <button
-          type="button"
-          onClick={() => onNavigate("automations")}
-          className="text-xs font-medium text-gray-600 hover:text-teal-700 flex items-center gap-1 bg-white border border-gray-200 px-3 py-1.5 rounded-full shadow-xs"
-        >
-          <span>Templates</span>
-          <ArrowRight className="w-3.5 h-3.5" />
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          {state.workspace.googleReviewUrl && (
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(state.workspace.googleReviewUrl);
+                  notify("Google Review link copied!");
+                } catch {
+                  notify(state.workspace.googleReviewUrl);
+                }
+              }}
+              className="text-xs font-medium text-amber-800 hover:bg-amber-100 flex items-center gap-1 bg-amber-50 border border-amber-200 px-2.5 py-1.5 rounded-full"
+              title="Copy Google Review link"
+            >
+              <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-500" />
+              <span className="hidden sm:inline">Review Link</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => onNavigate("automations")}
+            className="text-xs font-medium text-gray-600 hover:text-teal-700 flex items-center gap-1 bg-white border border-gray-200 px-3 py-1.5 rounded-full shadow-xs"
+          >
+            <span>Templates</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
       </div>
 
       {/* Quiet Hours Banner */}

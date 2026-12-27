@@ -21,6 +21,7 @@ import { InvoicesView } from "./InvoicesView";
 import { AutomationsView } from "./AutomationsView";
 import { QuickAddModal, type QuickAddMode } from "./QuickAddModal";
 import { OnboardingModal } from "./OnboardingModal";
+import { PwaManager } from "./PwaManager";
 
 export type AppTab = "today" | "bookings" | "customers" | "invoices" | "automations";
 
@@ -181,6 +182,7 @@ export function AppShell() {
 
         {/* Page Body */}
         <main className="flex-1 w-full max-w-3xl mx-auto px-4 pt-5 pb-28 md:py-8 md:px-8">
+          <PwaManager />
           {!hydrated ? (
             <div className="space-y-4 animate-pulse">
               <div className="h-8 w-44 bg-gray-200 rounded-lg" />
