@@ -1,0 +1,658 @@
+"use client";
+
+import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
+import type {
+  Booking,
+  BookingStatus,
+  CRMState,
+  Customer,
+  CustomerStatus,
+  FollowUpItem,
+  Invoice,
+  InvoiceItem,
+  InvoiceStatus,
+  MessageChannel,
+  MessageLog,
+  MessageTemplate,
+  Service,
+  TemplateTrigger,
+  Workspace,
+} from "./types";
+import { createSeedState } from "./seed";
+import { VERTICAL_PRESETS } from "./verticals";
+import {
+  formatDateWithDay,
+  formatMoney,
+  formatShortDate,
+  formatTime,
+  isSameDay,
+  isWithinQuietHours,
+  renderTemplate,
+  slugify,
+  toLocalDateInputValue,
+} from "./format";
+
+const STORAGE_KEY = "pocketdesk_crm_v1";
+
+function uid(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+interface CRMContextValue {
+  state: CRMState;
+  hydrated: boolean;
+  toast: string | null;
+  notify: (msg: string) => void;
+  quietHoursActive: boolean;
+  followUps: FollowUpItem[];
+  // Customers
+  addCustomer: (input: {
+    name: string;
+    phone: string;
+    status?: CustomerStatus;
+    tags?: string[];
+    notes?: string;
+    optedOut?: boolean;
+  }) => Customer;
+  updateCustomer: (id: string, patch: Partial<Customer>) => void;
+  deleteCustomer: (id: string) => void;
+  // Services
+  addService: (input: { name: string; durationMin: number; priceCents: number }) => Service;
+  toggleService: (id: string) => void;
+  deleteService: (id: string) => void;
+  // Bookings
+  addBooking: (input: {
+    customerId: string;
+    serviceId: string;
+    startAt: string;
+    notes?: string;
+    source?: "owner" | "public_link";
+  }) => Booking;
+  updateBookingStatus: (id: string, status: BookingStatus) => void;
+  rescheduleBooking: (id: string, startAt: string) => void;
+  // Invoices
+  addInvoice: (input: {
+    customerId: string;
+    bookingId?: string | null;
+    items: InvoiceItem[];
+    dueDate: string;
+    status?: InvoiceStatus;
+  }) => Invoice;
+  updateInvoiceStatus: (id: string, status: InvoiceStatus) => void;
+  deleteInvoice: (id: string) => void;
+  // Templates & Messages
+  updateTemplate: (id: string, patch: Partial<MessageTemplate>) => void;
+  logMessage: (input: {
+    customerId: string;
+    channel: MessageChannel;
+    triggerType: TemplateTrigger | "manual";
+    status: "sent" | "skipped" | "failed";
+    idempotencyKey: string;
+    preview: string;
+  }) => void;
+  // Workspace
+  updateWorkspace: (patch: Partial<Workspace>) => void;
+  applyVerticalPreset: (input: {
+    businessType: Workspace["businessType"];
+    businessName: string;
+    phone: string;
+    currency: Workspace["currency"];
+    workingHours: string;
+  }) => void;
+  resetSampleData: () => void;
+  clearAllData: () => void;
+  // Helpers
+  getCustomer: (id: string) => Customer | undefined;
+  getService: (id: string) => Service | undefined;
+  getOrigin: () => string;
+}
+
+const CRMContext = createContext<CRMContextValue | null>(null);
+
+const EMPTY_STATE: CRMState = {
+  workspace: {
+    id: "ws-glow-studio",
+    name: "Glow Studio Salon",
+    slug: "glow-studio",
+    businessType: "salon",
+    phone: "",
+    currency: "INR",
+    timezone: "Asia/Kolkata",
+    upiId: "",
+    googleReviewUrl: "",
+    quietHoursStart: "21:00",
+    quietHoursEnd: "08:00",
+    workingHours: "09:30 - 20:30",
+  },
+  services: [],
+  customers: [],
+  bookings: [],
+  invoices: [],
+  templates: [],
+  messageLogs: [],
+};
+
+export function CRMProvider({ children }: { children: React.ReactNode }) {
+  const [state, setState] = useState<CRMState>(EMPTY_STATE);
+  const [hydrated, setHydrated] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  // Hydrate from localStorage (or seed sample data) on client mount
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as CRMState;
+        if (parsed && parsed.workspace && Array.isArray(parsed.customers)) {
+          setState(parsed);
+        } else {
+          setState(createSeedState());
+        }
+      } else {
+        setState(createSeedState());
+      }
+    } catch {
+      setState(createSeedState());
+    } finally {
+      setHydrated(true);
+    }
+  }, []);
+
+  // Persist to localStorage after hydration
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [state, hydrated]);
+
+  // Listen to storage updates from other tabs (e.g., public booking link open in another tab)
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === STORAGE_KEY && e.newValue) {
+        try {
+          setState(JSON.parse(e.newValue) as CRMState);
+        } catch {
+          // ignore
+        }
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+
+  const notify = (msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => {
+      setToast((prev) => (prev === msg ? null : prev));
+    }, 2800);
+  };
+
+  const getOrigin = () =>
+    typeof window !== "undefined" ? window.location.origin : "https://pocketdesk.app";
+
+  const addCustomer: CRMContextValue["addCustomer"] = (input) => {
+    const customer: Customer = {
+      id: uid("cust"),
+      workspaceId: state.workspace.id,
+      name: input.name.trim(),
+      phone: input.phone.trim(),
+      status: input.status ?? "lead",
+      tags: input.tags ?? [],
+      notes: input.notes?.trim() ?? "",
+      optedOut: input.optedOut ?? false,
+      lastVisitAt: null,
+      createdAt: new Date().toISOString(),
+    };
+    setState((prev) => ({ ...prev, customers: [customer, ...prev.customers] }));
+    return customer;
+  };
+
+  const updateCustomer: CRMContextValue["updateCustomer"] = (id, patch) => {
+    setState((prev) => ({
+      ...prev,
+      customers: prev.customers.map((c) => (c.id === id ? { ...c, ...patch } : c)),
+    }));
+  };
+
+  const deleteCustomer: CRMContextValue["deleteCustomer"] = (id) => {
+    setState((prev) => ({
+      ...prev,
+      customers: prev.customers.filter((c) => c.id !== id),
+      bookings: prev.bookings.filter((b) => b.customerId !== id),
+      invoices: prev.invoices.filter((inv) => inv.customerId !== id),
+    }));
+  };
+
+  const addService: CRMContextValue["addService"] = (input) => {
+    const service: Service = {
+      id: uid("svc"),
+      workspaceId: state.workspace.id,
+      name: input.name.trim(),
+      durationMin: input.durationMin,
+      priceCents: input.priceCents,
+      active: true,
+    };
+    setState((prev) => ({ ...prev, services: [...prev.services, service] }));
+    return service;
+  };
+
+  const toggleService: CRMContextValue["toggleService"] = (id) => {
+    setState((prev) => ({
+      ...prev,
+      services: prev.services.map((s) => (s.id === id ? { ...s, active: !s.active } : s)),
+    }));
+  };
+
+  const deleteService: CRMContextValue["deleteService"] = (id) => {
+    setState((prev) => ({
+      ...prev,
+      services: prev.services.filter((s) => s.id !== id),
+    }));
+  };
+
+  const addBooking: CRMContextValue["addBooking"] = (input) => {
+    const service = state.services.find((s) => s.id === input.serviceId);
+    const start = new Date(input.startAt);
+    const end = new Date(start.getTime() + (service?.durationMin ?? 30) * 60000);
+    const booking: Booking = {
+      id: uid("bk"),
+      workspaceId: state.workspace.id,
+      customerId: input.customerId,
+      serviceId: input.serviceId,
+      startAt: start.toISOString(),
+      endAt: end.toISOString(),
+      status: "confirmed",
+      notes: input.notes?.trim() ?? "",
+      source: input.source ?? "owner",
+      createdAt: new Date().toISOString(),
+    };
+    setState((prev) => ({
+      ...prev,
+      bookings: [...prev.bookings, booking].sort(
+        (a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime()
+      ),
+      customers: prev.customers.map((c) =>
+        c.id === input.customerId && c.status === "lead" ? { ...c, status: "booked" } : c
+      ),
+    }));
+    return booking;
+  };
+
+  const updateBookingStatus: CRMContextValue["updateBookingStatus"] = (id, status) => {
+    setState((prev) => {
+      const target = prev.bookings.find((b) => b.id === id);
+      return {
+        ...prev,
+        bookings: prev.bookings.map((b) => (b.id === id ? { ...b, status } : b)),
+        customers:
+          status === "completed" && target
+            ? prev.customers.map((c) =>
+                c.id === target.customerId
+                  ? {
+                      ...c,
+                      status: c.lastVisitAt ? "repeat" : "done",
+                      lastVisitAt: new Date().toISOString(),
+                    }
+                  : c
+              )
+            : prev.customers,
+      };
+    });
+  };
+
+  const rescheduleBooking: CRMContextValue["rescheduleBooking"] = (id, startAt) => {
+    setState((prev) => ({
+      ...prev,
+      bookings: prev.bookings
+        .map((b) => {
+          if (b.id !== id) return b;
+          const durMs = new Date(b.endAt).getTime() - new Date(b.startAt).getTime();
+          const start = new Date(startAt);
+          return {
+            ...b,
+            startAt: start.toISOString(),
+            endAt: new Date(start.getTime() + durMs).toISOString(),
+            status: "confirmed" as BookingStatus,
+          };
+        })
+        .sort((a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime()),
+    }));
+  };
+
+  const addInvoice: CRMContextValue["addInvoice"] = (input) => {
+    const amountCents = input.items.reduce(
+      (sum, item) => sum + item.qty * item.unitPriceCents,
+      0
+    );
+    const maxNum = state.invoices.reduce((max, inv) => {
+      const m = inv.invoiceNumber.match(/(\d+)$/);
+      return m ? Math.max(max, Number(m[1])) : max;
+    }, 100);
+    const todayStr = toLocalDateInputValue();
+    const initialStatus: InvoiceStatus =
+      input.status ?? (input.dueDate < todayStr ? "overdue" : "sent");
+
+    const invoice: Invoice = {
+      id: uid("inv"),
+      workspaceId: state.workspace.id,
+      customerId: input.customerId,
+      bookingId: input.bookingId ?? null,
+      invoiceNumber: `INV-${maxNum + 1}`,
+      items: input.items,
+      amountCents,
+      status: initialStatus,
+      dueDate: input.dueDate,
+      createdAt: new Date().toISOString(),
+      paidAt: initialStatus === "paid" ? new Date().toISOString() : null,
+    };
+    setState((prev) => ({ ...prev, invoices: [invoice, ...prev.invoices] }));
+    return invoice;
+  };
+
+  const updateInvoiceStatus: CRMContextValue["updateInvoiceStatus"] = (id, status) => {
+    setState((prev) => ({
+      ...prev,
+      invoices: prev.invoices.map((inv) =>
+        inv.id === id
+          ? {
+              ...inv,
+              status,
+              paidAt: status === "paid" ? new Date().toISOString() : inv.paidAt,
+            }
+          : inv
+      ),
+    }));
+  };
+
+  const deleteInvoice: CRMContextValue["deleteInvoice"] = (id) => {
+    setState((prev) => ({
+      ...prev,
+      invoices: prev.invoices.filter((inv) => inv.id !== id),
+    }));
+  };
+
+  const updateTemplate: CRMContextValue["updateTemplate"] = (id, patch) => {
+    setState((prev) => ({
+      ...prev,
+      templates: prev.templates.map((t) => (t.id === id ? { ...t, ...patch } : t)),
+    }));
+  };
+
+  const logMessage: CRMContextValue["logMessage"] = (input) => {
+    const entry: MessageLog = {
+      id: uid("log"),
+      workspaceId: state.workspace.id,
+      customerId: input.customerId,
+      channel: input.channel,
+      triggerType: input.triggerType,
+      status: input.status,
+      idempotencyKey: input.idempotencyKey,
+      preview: input.preview.slice(0, 120),
+      sentAt: new Date().toISOString(),
+    };
+    setState((prev) => ({ ...prev, messageLogs: [entry, ...prev.messageLogs] }));
+  };
+
+  const updateWorkspace: CRMContextValue["updateWorkspace"] = (patch) => {
+    setState((prev) => ({ ...prev, workspace: { ...prev.workspace, ...patch } }));
+  };
+
+  const applyVerticalPreset: CRMContextValue["applyVerticalPreset"] = (input) => {
+    const preset = VERTICAL_PRESETS.find((v) => v.id === input.businessType) ?? VERTICAL_PRESETS[0];
+    setState((prev) => ({
+      ...prev,
+      workspace: {
+        ...prev.workspace,
+        name: input.businessName.trim() || preset.sampleName,
+        slug: slugify(input.businessName.trim() || preset.sampleName),
+        businessType: input.businessType,
+        phone: input.phone.trim() || prev.workspace.phone,
+        currency: input.currency,
+        workingHours: input.workingHours.trim() || preset.defaultHours,
+      },
+      services: preset.services.map((s) => ({
+        ...s,
+        id: uid("svc"),
+        workspaceId: prev.workspace.id,
+      })),
+      templates: prev.templates.map((t) => {
+        const match = preset.templates.find((pt) => pt.trigger === t.trigger);
+        return match ? { ...t, body: match.body } : t;
+      }),
+    }));
+    notify(`Loaded ${preset.label} preset!`);
+  };
+
+  const resetSampleData = () => {
+    const fresh = createSeedState();
+    setState(fresh);
+    notify("Sample data restored");
+  };
+
+  const clearAllData = () => {
+    setState((prev) => ({
+      ...prev,
+      customers: [],
+      bookings: [],
+      invoices: [],
+      messageLogs: [],
+    }));
+    notify("Cleared customers, bookings & invoices");
+  };
+
+  const getCustomer = (id: string) => state.customers.find((c) => c.id === id);
+  const getService = (id: string) => state.services.find((s) => s.id === id);
+
+  const quietHoursActive = hydrated
+    ? isWithinQuietHours(
+        state.workspace.quietHoursStart,
+        state.workspace.quietHoursEnd
+      )
+    : false;
+
+  // Compute live Follow-Ups Due Today from bookings, invoices, and inactive repeat clients
+  const followUps = useMemo<FollowUpItem[]>(() => {
+    if (!hydrated) return [];
+    const list: FollowUpItem[] = [];
+    const now = new Date();
+    const tomorrow = new Date(now);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    const todayStr = toLocalDateInputValue(now);
+    const sentKeys = new Set(
+      state.messageLogs.filter((l) => l.status === "sent").map((l) => l.idempotencyKey)
+    );
+    const origin = getOrigin();
+    const tplMap = new Map(state.templates.map((t) => [t.trigger, t]));
+
+    // 1. Overdue & Due-Today Invoices
+    const invTpl = tplMap.get("invoice_due");
+    if (invTpl?.enabled) {
+      for (const inv of state.invoices) {
+        if (inv.status === "paid" || inv.status === "draft") continue;
+        if (inv.dueDate <= todayStr) {
+          const customer = state.customers.find((c) => c.id === inv.customerId);
+          if (!customer) continue;
+          const key = `inv-due-${inv.id}-${todayStr}`;
+          const isOverdue = inv.dueDate < todayStr || inv.status === "overdue";
+          list.push({
+            id: key,
+            customerId: customer.id,
+            customerName: customer.name,
+            customerPhone: customer.phone,
+            trigger: "invoice_due",
+            triggerLabel: isOverdue ? "Overdue Invoice" : "Invoice Due Today",
+            priority: isOverdue ? "high" : "medium",
+            reason: `${inv.invoiceNumber} · ${formatMoney(inv.amountCents, state.workspace.currency)} · Due ${formatShortDate(inv.dueDate)}`,
+            message: renderTemplate(invTpl.body, {
+              name: customer.name.split(" ")[0],
+              business: state.workspace.name,
+              invoice: inv.invoiceNumber,
+              amount: formatMoney(inv.amountCents, state.workspace.currency),
+              dueDate: formatShortDate(inv.dueDate),
+              link: `${origin}/invoice/${inv.id}`,
+            }),
+            optedOut: customer.optedOut,
+            alreadySent: sentKeys.has(key),
+            invoiceId: inv.id,
+          });
+        }
+      }
+    }
+
+    // 2. Upcoming Bookings (Today or Tomorrow)
+    const remTpl = tplMap.get("reminder_24h");
+    if (remTpl?.enabled) {
+      for (const bk of state.bookings) {
+        if (bk.status !== "confirmed") continue;
+        const start = new Date(bk.startAt);
+        if (isSameDay(start, now) || isSameDay(start, tomorrow)) {
+          const customer = state.customers.find((c) => c.id === bk.customerId);
+          const service = state.services.find((s) => s.id === bk.serviceId);
+          if (!customer) continue;
+          const key = `rem-24h-${bk.id}`;
+          list.push({
+            id: key,
+            customerId: customer.id,
+            customerName: customer.name,
+            customerPhone: customer.phone,
+            trigger: "reminder_24h",
+            triggerLabel: isSameDay(start, now) ? "Today's Reminder" : "24h Reminder",
+            priority: isSameDay(start, now) ? "high" : "medium",
+            reason: `${service?.name ?? "Appointment"} · ${formatDateWithDay(bk.startAt)}, ${formatTime(bk.startAt)}`,
+            message: renderTemplate(remTpl.body, {
+              name: customer.name.split(" ")[0],
+              business: state.workspace.name,
+              service: service?.name ?? "appointment",
+              date: isSameDay(start, now) ? "today" : formatDateWithDay(bk.startAt),
+              time: formatTime(bk.startAt),
+            }),
+            optedOut: customer.optedOut,
+            alreadySent: sentKeys.has(key),
+            bookingId: bk.id,
+          });
+        }
+      }
+    }
+
+    // 3. Post-Visit Review Requests (Completed today)
+    const revTpl = tplMap.get("post_visit_review");
+    if (revTpl?.enabled) {
+      for (const bk of state.bookings) {
+        if (bk.status !== "completed") continue;
+        const start = new Date(bk.startAt);
+        if (isSameDay(start, now)) {
+          const customer = state.customers.find((c) => c.id === bk.customerId);
+          const service = state.services.find((s) => s.id === bk.serviceId);
+          if (!customer) continue;
+          const key = `review-${bk.id}`;
+          list.push({
+            id: key,
+            customerId: customer.id,
+            customerName: customer.name,
+            customerPhone: customer.phone,
+            trigger: "post_visit_review",
+            triggerLabel: "Review Request",
+            priority: "low",
+            reason: `Completed ${service?.name ?? "visit"} at ${formatTime(bk.startAt)}`,
+            message: renderTemplate(revTpl.body, {
+              name: customer.name.split(" ")[0],
+              business: state.workspace.name,
+              service: service?.name ?? "visit",
+              link: state.workspace.googleReviewUrl || `${origin}/book/${state.workspace.slug}`,
+            }),
+            optedOut: customer.optedOut,
+            alreadySent: sentKeys.has(key),
+            bookingId: bk.id,
+          });
+        }
+      }
+    }
+
+    // 4. 30-Day Win-Back Nudges
+    const winTpl = tplMap.get("win_back_30d");
+    if (winTpl?.enabled) {
+      const thirtyDaysMs = 30 * 24 * 3600 * 1000;
+      for (const cust of state.customers) {
+        if (!cust.lastVisitAt) continue;
+        const diff = now.getTime() - new Date(cust.lastVisitAt).getTime();
+        if (diff >= thirtyDaysMs) {
+          const daysAgo = Math.floor(diff / (24 * 3600 * 1000));
+          const hasUpcoming = state.bookings.some(
+            (b) => b.customerId === cust.id && b.status === "confirmed"
+          );
+          if (hasUpcoming) continue;
+          const key = `winback-${cust.id}-${todayStr.slice(0, 7)}`;
+          list.push({
+            id: key,
+            customerId: cust.id,
+            customerName: cust.name,
+            customerPhone: cust.phone,
+            trigger: "win_back_30d",
+            triggerLabel: "Win-Back Nudge",
+            priority: "low",
+            reason: `Last visited ${daysAgo} days ago`,
+            message: renderTemplate(winTpl.body, {
+              name: cust.name.split(" ")[0],
+              business: state.workspace.name,
+              link: `${origin}/book/${state.workspace.slug}`,
+            }),
+            optedOut: cust.optedOut,
+            alreadySent: sentKeys.has(key),
+          });
+        }
+      }
+    }
+
+    const order = { high: 0, medium: 1, low: 2 };
+    return list.sort((a, b) => {
+      if (a.alreadySent !== b.alreadySent) return a.alreadySent ? 1 : -1;
+      if (a.optedOut !== b.optedOut) return a.optedOut ? 1 : -1;
+      return order[a.priority] - order[b.priority];
+    });
+  }, [state, hydrated]);
+
+  return (
+    <CRMContext.Provider
+      value={{
+        state,
+        hydrated,
+        toast,
+        notify,
+        quietHoursActive,
+        followUps,
+        addCustomer,
+        updateCustomer,
+        deleteCustomer,
+        addService,
+        toggleService,
+        deleteService,
+        addBooking,
+        updateBookingStatus,
+        rescheduleBooking,
+        addInvoice,
+        updateInvoiceStatus,
+        deleteInvoice,
+        updateTemplate,
+        logMessage,
+        updateWorkspace,
+        applyVerticalPreset,
+        resetSampleData,
+        clearAllData,
+        getCustomer,
+        getService,
+        getOrigin,
+      }}
+    >
+      {children}
+    </CRMContext.Provider>
+  );
+}
+
+export function useCRM() {
+  const ctx = useContext(CRMContext);
+  if (!ctx) throw new Error("useCRM must be used within CRMProvider");
+  return ctx;
+}
