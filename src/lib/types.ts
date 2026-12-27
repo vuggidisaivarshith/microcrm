@@ -23,6 +23,8 @@ export interface Workspace {
   currency: "INR" | "USD" | "GBP" | "EUR";
   timezone: string;
   upiId: string;
+  businessGstin?: string;
+  depositAmountCents?: number;
   googleReviewUrl: string;
   quietHoursStart: string; // "21:00"
   quietHoursEnd: string;   // "08:00"
@@ -56,6 +58,7 @@ export interface Booking {
   workspaceId: string;
   customerId: string;
   serviceId: string;
+  staffName?: string;
   startAt: string;
   endAt: string;
   status: BookingStatus;
@@ -68,6 +71,7 @@ export interface InvoiceItem {
   label: string;
   qty: number;
   unitPriceCents: number;
+  hsnSacCode?: string;
 }
 
 export interface Invoice {
@@ -78,12 +82,23 @@ export interface Invoice {
   invoiceNumber: string;
   items: InvoiceItem[];
   taxRatePct?: number;
+  customerGstin?: string;
   amountCents: number;
   status: InvoiceStatus;
   dueDate: string; // YYYY-MM-DD
   paymentUrl?: string | null;
   createdAt: string;
   paidAt: string | null;
+}
+
+export interface Expense {
+  id: string;
+  workspaceId: string;
+  category: "rent" | "supplies" | "staff" | "utilities" | "other";
+  description: string;
+  amountCents: number;
+  spentOn: string; // YYYY-MM-DD
+  createdAt: string;
 }
 
 export interface MessageTemplate {
@@ -94,6 +109,8 @@ export interface MessageTemplate {
   channel: MessageChannel;
   enabled: boolean;
   body: string;
+  metaTemplateName?: string;
+  metaLanguageCode?: string;
 }
 
 export interface MessageLog {
@@ -130,6 +147,7 @@ export interface CRMState {
   customers: Customer[];
   bookings: Booking[];
   invoices: Invoice[];
+  expenses?: Expense[];
   templates: MessageTemplate[];
   messageLogs: MessageLog[];
 }

@@ -66,6 +66,11 @@ function PublicInvoiceContent() {
                 </div>
                 <h1 className="text-2xl font-bold text-gray-900">{invoice.invoiceNumber}</h1>
                 <p className="text-xs text-gray-500 mt-1">{state.workspace.phone}</p>
+                {state.workspace.businessGstin && (
+                  <p className="text-[11px] font-mono text-gray-500 mt-0.5">
+                    GSTIN: {state.workspace.businessGstin}
+                  </p>
+                )}
               </div>
               <span
                 className={`text-xs font-bold uppercase px-3 py-1 rounded-full ${

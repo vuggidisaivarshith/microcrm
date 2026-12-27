@@ -4,7 +4,8 @@ import { buildWhatsAppUrl, normalizePhoneForWhatsApp } from "@/lib/format";
 /**
  * POST /api/whatsapp/send
  * Sends a WhatsApp message via Meta Cloud API when configured.
- * Gracefully falls back to a wa.me deep-link descriptor when API keys are absent.
+ * Supports pre-approved Meta templates (`metaTemplateName` + `templateParams`)
+ * for business-initiated sends outside the 24-hour reply window.
  */
 export async function POST(req: NextRequest) {
   try {
@@ -12,15 +13,21 @@ export async function POST(req: NextRequest) {
       to?: string;
       message?: string;
       idempotencyKey?: string;
+      metaTemplateName?: string;
+      metaLanguageCode?: string;
+      templateParams?: string[];
     };
 
-    if (!body.to || !body.message) {
-      return NextResponse.json({ error: "Missing 'to' or 'message'" }, { status: 400 });
+    if (!body.to || (!body.message && !body.metaTemplateName)) {
+      return NextResponse.json(
+        { error: "Missing 'to' or 'message' / 'metaTemplateName'" },
+        { status: 400 }
+      );
     }
 
     const token = process.env.WHATSAPP_API_TOKEN;
     const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
-    const waLink = buildWhatsAppUrl(body.to, body.message);
+    const waLink = buildWhatsAppUrl(body.to, body.message || "");
 
     if (!token || !phoneNumberId) {
       return NextResponse.json({
@@ -32,6 +39,34 @@ export async function POST(req: NextRequest) {
     }
 
     const toDigits = normalizePhoneForWhatsApp(body.to);
+    const payloadBody = body.metaTemplateName
+      ? {
+          messaging_product: "whatsapp",
+          to: toDigits,
+          type: "template",
+          template: {
+            name: body.metaTemplateName,
+            language: { code: body.metaLanguageCode || "en" },
+            components: body.templateParams?.length
+              ? [
+                  {
+                    type: "body",
+                    parameters: body.templateParams.map((text) => ({
+                      type: "text",
+                      text,
+                    })),
+                  },
+                ]
+              : [],
+          },
+        }
+      : {
+          messaging_product: "whatsapp",
+          to: toDigits,
+          type: "text",
+          text: { body: body.message },
+        };
+
     const apiRes = await fetch(
       `https://graph.facebook.com/v21.0/${phoneNumberId}/messages`,
       {
@@ -40,12 +75,7 @@ export async function POST(req: NextRequest) {
           Authorization: `Bearer ${token}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({
-          messaging_product: "whatsapp",
-          to: toDigits,
-          type: "text",
-          text: { body: body.message },
-        }),
+        body: JSON.stringify(payloadBody),
       }
     );
 
@@ -58,7 +88,7 @@ export async function POST(req: NextRequest) {
     }
 
     return NextResponse.json({
-      mode: "cloud_api",
+      mode: body.metaTemplateName ? "cloud_api_template" : "cloud_api",
       status: "sent",
       providerMessageId: payload?.messages?.[0]?.id ?? null,
       idempotencyKey: body.idempotencyKey ?? null,

@@ -7,6 +7,7 @@ import type {
   CRMState,
   Customer,
   CustomerStatus,
+  Expense,
   FollowUpItem,
   Invoice,
   InvoiceItem,
@@ -74,6 +75,7 @@ interface CRMContextValue {
     customerId: string;
     serviceId: string;
     startAt: string;
+    staffName?: string;
     notes?: string;
     source?: "owner" | "public_link";
   }) => Booking;
@@ -86,12 +88,21 @@ interface CRMContextValue {
     bookingId?: string | null;
     items: InvoiceItem[];
     taxRatePct?: number;
+    customerGstin?: string;
     dueDate: string;
     status?: InvoiceStatus;
   }) => Invoice;
   updateInvoice: (id: string, patch: Partial<Invoice>) => void;
   updateInvoiceStatus: (id: string, status: InvoiceStatus) => void;
   deleteInvoice: (id: string) => void;
+  // Expenses
+  addExpense: (input: {
+    category: Expense["category"];
+    description: string;
+    amountCents: number;
+    spentOn: string;
+  }) => Expense;
+  deleteExpense: (id: string) => void;
   // Templates & Messages
   updateTemplate: (id: string, patch: Partial<MessageTemplate>) => void;
   logMessage: (input: {
@@ -140,6 +151,7 @@ const EMPTY_STATE: CRMState = {
   customers: [],
   bookings: [],
   invoices: [],
+  expenses: [],
   templates: [],
   messageLogs: [],
 };
@@ -313,6 +325,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
       workspaceId: state.workspace.id,
       customerId: input.customerId,
       serviceId: input.serviceId,
+      staffName: input.staffName?.trim() || undefined,
       startAt: start.toISOString(),
       endAt: end.toISOString(),
       status: "confirmed",
@@ -381,10 +394,12 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
     const taxRatePct = input.taxRatePct ?? 0;
     const taxCents = Math.round(subtotalCents * (taxRatePct / 100));
     const amountCents = subtotalCents + taxCents;
+    const year = new Date().getFullYear();
     const maxNum = state.invoices.reduce((max, inv) => {
       const m = inv.invoiceNumber.match(/(\d+)$/);
       return m ? Math.max(max, Number(m[1])) : max;
-    }, 100);
+    }, 0);
+    const seq = String(maxNum + 1).padStart(4, "0");
     const todayStr = toLocalDateInputValue();
     const initialStatus: InvoiceStatus =
       input.status ?? (input.dueDate < todayStr ? "overdue" : "sent");
@@ -394,9 +409,10 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
       workspaceId: state.workspace.id,
       customerId: input.customerId,
       bookingId: input.bookingId ?? null,
-      invoiceNumber: `INV-${maxNum + 1}`,
+      invoiceNumber: `INV-${year}-${seq}`,
       items: input.items,
       taxRatePct,
+      customerGstin: input.customerGstin?.trim() || undefined,
       amountCents,
       status: initialStatus,
       dueDate: input.dueDate,
@@ -440,6 +456,32 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
     notify(`Deleted ${target?.invoiceNumber ?? "invoice"}`, () => {
       setState((prev) => ({ ...prev, invoices: snapshot }));
       notify("Invoice restored");
+    });
+  };
+
+  const addExpense: CRMContextValue["addExpense"] = (input) => {
+    const expense: Expense = {
+      id: uid("exp"),
+      workspaceId: state.workspace.id,
+      category: input.category,
+      description: input.description.trim(),
+      amountCents: input.amountCents,
+      spentOn: input.spentOn,
+      createdAt: new Date().toISOString(),
+    };
+    setState((prev) => ({ ...prev, expenses: [expense, ...(prev.expenses ?? [])] }));
+    return expense;
+  };
+
+  const deleteExpense: CRMContextValue["deleteExpense"] = (id) => {
+    const snapshot = state.expenses ?? [];
+    setState((prev) => ({
+      ...prev,
+      expenses: (prev.expenses ?? []).filter((e) => e.id !== id),
+    }));
+    notify("Expense deleted", () => {
+      setState((prev) => ({ ...prev, expenses: snapshot }));
+      notify("Expense restored");
     });
   };
 
@@ -518,7 +560,9 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
   const quietHoursActive = hydrated
     ? isWithinQuietHours(
         state.workspace.quietHoursStart,
-        state.workspace.quietHoursEnd
+        state.workspace.quietHoursEnd,
+        new Date(),
+        state.workspace.timezone
       )
     : false;
 
@@ -750,6 +794,8 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
         updateInvoice,
         updateInvoiceStatus,
         deleteInvoice,
+        addExpense,
+        deleteExpense,
         updateTemplate,
         logMessage,
         updateWorkspace,

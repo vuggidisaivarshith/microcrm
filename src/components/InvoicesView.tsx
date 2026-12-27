@@ -40,6 +40,8 @@ export function InvoicesView({}: InvoicesViewProps) {
     updateInvoice,
     updateInvoiceStatus,
     deleteInvoice,
+    addExpense,
+    deleteExpense,
     getCustomer,
     getOrigin,
     logMessage,
@@ -49,6 +51,9 @@ export function InvoicesView({}: InvoicesViewProps) {
   const [filter, setFilter] = useState<InvoiceStatus | "all">("all");
   const [builderOpen, setBuilderOpen] = useState(false);
   const [busyLinkId, setBusyLinkId] = useState<string | null>(null);
+  const [expDesc, setExpDesc] = useState("");
+  const [expAmount, setExpAmount] = useState("");
+  const [expCategory, setExpCategory] = useState<"rent" | "supplies" | "staff" | "utilities" | "other">("supplies");
 
   // Multi-item Builder State
   const activeServices = state.services.filter((s) => s.active);
@@ -250,6 +255,25 @@ export function InvoicesView({}: InvoicesViewProps) {
     setBuilderOpen(false);
   };
 
+  const expenses = state.expenses ?? [];
+  const totalExpenses = expenses.reduce((sum, e) => sum + e.amountCents, 0);
+  const roughNetProfit = collected - totalExpenses;
+
+  const handleAddExpense = (e: React.FormEvent) => {
+    e.preventDefault();
+    const num = Number(expAmount);
+    if (!expDesc.trim() || !num || num <= 0) return;
+    addExpense({
+      category: expCategory,
+      description: expDesc.trim(),
+      amountCents: Math.round(num * 100),
+      spentOn: toLocalDateInputValue(),
+    });
+    setExpDesc("");
+    setExpAmount("");
+    notify("Expense recorded");
+  };
+
   return (
     <div className="space-y-5">
       <div className="flex items-center justify-between gap-3">
@@ -336,6 +360,87 @@ export function InvoicesView({}: InvoicesViewProps) {
             {repeatClients} of {state.customers.length} customers
           </div>
         </div>
+      </div>
+
+      {/* Simple Expenses & Rough Net Profit */}
+      <div className="bg-white rounded-2xl border border-gray-200 p-4 shadow-xs space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-gray-900">Expenses &amp; Net Profit</h2>
+            <p className="text-[11px] text-gray-500">
+              Collected ({formatMoney(collected, state.workspace.currency)}) − Expenses (
+              {formatMoney(totalExpenses, state.workspace.currency)})
+            </p>
+          </div>
+          <div
+            className={`text-sm font-bold ${
+              roughNetProfit >= 0 ? "text-emerald-700" : "text-rose-600"
+            }`}
+          >
+            {formatMoney(roughNetProfit, state.workspace.currency)}
+          </div>
+        </div>
+        <form onSubmit={handleAddExpense} className="flex flex-wrap gap-2">
+          <select
+            value={expCategory}
+            onChange={(e) => setExpCategory(e.target.value as typeof expCategory)}
+            className="h-9 px-2.5 rounded-xl border border-gray-200 bg-gray-50 text-xs"
+          >
+            <option value="supplies">Supplies</option>
+            <option value="rent">Rent</option>
+            <option value="staff">Staff</option>
+            <option value="utilities">Utilities</option>
+            <option value="other">Other</option>
+          </select>
+          <input
+            value={expDesc}
+            onChange={(e) => setExpDesc(e.target.value)}
+            placeholder="Description (e.g. Shampoo stock)"
+            className="flex-1 min-w-[140px] h-9 px-3 rounded-xl border border-gray-200 text-xs"
+          />
+          <input
+            type="number"
+            min="1"
+            step="0.01"
+            value={expAmount}
+            onChange={(e) => setExpAmount(e.target.value)}
+            placeholder="Amount"
+            className="w-24 h-9 px-2.5 rounded-xl border border-gray-200 text-xs"
+          />
+          <button
+            type="submit"
+            className="h-9 px-3 rounded-xl bg-gray-900 text-white text-xs font-semibold"
+          >
+            + Add
+          </button>
+        </form>
+        {expenses.length > 0 && (
+          <div className="divide-y divide-gray-100">
+            {expenses.slice(0, 5).map((exp) => (
+              <div key={exp.id} className="py-2 flex items-center justify-between text-xs gap-2">
+                <div className="min-w-0 truncate">
+                  <span className="font-medium text-gray-800">{exp.description}</span>{" "}
+                  <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-gray-100 text-gray-500">
+                    {exp.category}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="font-semibold text-rose-600">
+                    −{formatMoney(exp.amountCents, state.workspace.currency)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => deleteExpense(exp.id)}
+                    aria-label="Delete expense"
+                    className="text-gray-400 hover:text-rose-600"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Filters */}

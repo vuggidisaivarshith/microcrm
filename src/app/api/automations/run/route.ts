@@ -36,7 +36,14 @@ export async function POST(req: NextRequest) {
     let processed = 0;
 
     for (const ws of workspaces ?? []) {
-      if (isWithinQuietHours(ws.quiet_hours_start || "21:00", ws.quiet_hours_end || "08:00")) {
+      if (
+        isWithinQuietHours(
+          ws.quiet_hours_start || "21:00",
+          ws.quiet_hours_end || "08:00",
+          new Date(),
+          ws.timezone || "Asia/Kolkata"
+        )
+      ) {
         skipped += 1;
         continue;
       }

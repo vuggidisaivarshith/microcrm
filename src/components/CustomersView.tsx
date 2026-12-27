@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { useCRM } from "@/lib/store";
 import { buildWhatsAppUrl, formatShortDate } from "@/lib/format";
+import { parseCsvContacts } from "@/lib/csv";
 import type { Customer, CustomerStatus } from "@/lib/types";
 
 interface CustomersViewProps {
@@ -91,85 +92,27 @@ export function CustomersView({
     if (!file) return;
     try {
       const text = await file.text();
-      const lines = text
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter(Boolean);
-      if (lines.length < 2) {
-        notify("CSV needs a header row and at least 1 contact");
-        return;
-      }
-
-      const splitRow = (line: string): string[] => {
-        const result: string[] = [];
-        let cur = "";
-        let inQuotes = false;
-        for (let i = 0; i < line.length; i++) {
-          const ch = line[i];
-          if (ch === '"' && line[i + 1] === '"') {
-            cur += '"';
-            i++;
-          } else if (ch === '"') {
-            inQuotes = !inQuotes;
-          } else if (ch === "," && !inQuotes) {
-            result.push(cur.trim());
-            cur = "";
-          } else {
-            cur += ch;
-          }
-        }
-        result.push(cur.trim());
-        return result;
-      };
-
-      const headers = splitRow(lines[0]).map((h) => h.toLowerCase());
-      const nameIdx = headers.findIndex((h) => h.includes("name"));
-      const phoneIdx = headers.findIndex((h) => h.includes("phone") || h.includes("mobile") || h.includes("whatsapp"));
-      const tagsIdx = headers.findIndex((h) => h.includes("tag"));
-      const notesIdx = headers.findIndex((h) => h.includes("note"));
-
-      if (nameIdx === -1 || phoneIdx === -1) {
-        notify("CSV must include Name and Phone columns");
-        return;
-      }
-
-      const existingPhones = new Set(
-        state.customers.map((c) => c.phone.replace(/\D/g, "").slice(-10))
+      const result = parseCsvContacts(
+        text,
+        state.customers.map((c) => c.phone)
       );
-      let imported = 0;
-      let skipped = 0;
-
-      for (const rowLine of lines.slice(1)) {
-        const cols = splitRow(rowLine);
-        const name = cols[nameIdx]?.trim();
-        const phone = cols[phoneIdx]?.trim();
-        if (!name || !phone) continue;
-        const norm = phone.replace(/\D/g, "").slice(-10);
-        if (norm && existingPhones.has(norm)) {
-          skipped++;
-          continue;
-        }
-        if (norm) existingPhones.add(norm);
-        addCustomer({
-          name,
-          phone,
-          status: "lead",
-          tags:
-            tagsIdx >= 0 && cols[tagsIdx]
-              ? cols[tagsIdx]
-                  .split(/[;|]/)
-                  .map((t) => t.trim())
-                  .filter(Boolean)
-              : ["Imported"],
-          notes: notesIdx >= 0 ? cols[notesIdx] ?? "" : "",
-        });
-        imported++;
+      if (result.error) {
+        notify(result.error);
+        return;
       }
-
+      for (const contact of result.contacts) {
+        addCustomer({
+          name: contact.name,
+          phone: contact.phone,
+          status: "lead",
+          tags: contact.tags,
+          notes: contact.notes,
+        });
+      }
       notify(
-        skipped > 0
-          ? `Imported ${imported} contacts (${skipped} duplicates skipped)`
-          : `Imported ${imported} contacts!`
+        result.skippedDuplicates > 0
+          ? `Imported ${result.contacts.length} contacts (${result.skippedDuplicates} duplicates skipped)`
+          : `Imported ${result.contacts.length} contacts!`
       );
     } catch {
       notify("Could not read CSV file");

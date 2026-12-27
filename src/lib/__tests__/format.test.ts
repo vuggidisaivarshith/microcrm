@@ -80,3 +80,30 @@ test("generateAvailableSlots blocks overlapping slots for future dates", () => {
 test("slugify cleans business names", () => {
   assert.equal(slugify("Glow Studio & Spa!"), "glow-studio-spa");
 });
+
+test("isWithinQuietHours evaluates against explicit workspace timezone", () => {
+  // 16:00 UTC is 21:30 IST (quiet hours in Asia/Kolkata: 21:00-08:00)
+  const utcAfternoon = new Date("2026-12-27T16:00:00.000Z");
+  assert.equal(isWithinQuietHours("21:00", "08:00", utcAfternoon, "Asia/Kolkata"), true);
+  assert.equal(isWithinQuietHours("21:00", "08:00", utcAfternoon, "UTC"), false);
+});
+
+test("hasBookingOverlap allows simultaneous bookings for different staff members", () => {
+  const existing = [
+    {
+      id: "bk-1",
+      startAt: "2026-12-28T10:00:00.000Z",
+      endAt: "2026-12-28T11:00:00.000Z",
+      status: "confirmed",
+      staffName: "Asha",
+    },
+  ];
+  assert.equal(
+    hasBookingOverlap("2026-12-28T10:15:00.000Z", 30, existing, undefined, "Riya"),
+    false
+  );
+  assert.equal(
+    hasBookingOverlap("2026-12-28T10:15:00.000Z", 30, existing, undefined, "Asha"),
+    true
+  );
+});

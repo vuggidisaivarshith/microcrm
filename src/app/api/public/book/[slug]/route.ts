@@ -65,27 +65,57 @@ export async function GET(
   });
 }
 
+const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
+
+function checkRateLimit(ip: string, limit = 5, windowMs = 10 * 60 * 1000): boolean {
+  const now = Date.now();
+  const entry = rateLimitMap.get(ip);
+  if (!entry || now > entry.resetAt) {
+    rateLimitMap.set(ip, { count: 1, resetAt: now + windowMs });
+    return true;
+  }
+  if (entry.count >= limit) return false;
+  entry.count += 1;
+  return true;
+}
+
 /**
  * POST /api/public/book/[slug]
  * Creates/matches a customer and inserts a self-booked slot into Supabase.
+ * Includes honeypot spam check & basic IP rate limiting.
  */
 export async function POST(
   req: NextRequest,
   context: { params: Promise<{ slug: string }> }
 ) {
-  const { slug } = await context.params;
-  const supabase = getSupabaseAdminClient();
-  if (!supabase) {
-    return NextResponse.json({ mode: "local", saved: false });
+  const ip =
+    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+  if (!checkRateLimit(ip)) {
+    return NextResponse.json(
+      { error: "Too many booking requests. Please try again in a few minutes." },
+      { status: 429 }
+    );
   }
 
+  const { slug } = await context.params;
   const body = (await req.json()) as {
     serviceId?: string;
     startAt?: string;
     name?: string;
     phone?: string;
     notes?: string;
+    website?: string; // honeypot field
   };
+
+  // Silently accept & discard bot submissions that fill hidden honeypot field
+  if (body.website && body.website.trim().length > 0) {
+    return NextResponse.json({ ok: true, saved: false });
+  }
+
+  const supabase = getSupabaseAdminClient();
+  if (!supabase) {
+    return NextResponse.json({ mode: "local", saved: false });
+  }
   if (!body.serviceId || !body.startAt || !body.name || !body.phone) {
     return NextResponse.json({ error: "Missing required booking fields" }, { status: 400 });
   }

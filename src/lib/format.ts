@@ -80,10 +80,35 @@ export function toLocalDateTimeInputValue(d: Date = new Date()): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-export function isWithinQuietHours(startHHMM: string, endHHMM: string, now: Date = new Date()): boolean {
+export function isWithinQuietHours(
+  startHHMM: string,
+  endHHMM: string,
+  now: Date = new Date(),
+  timezone?: string
+): boolean {
   const [sh, sm] = startHHMM.split(":").map(Number);
   const [eh, em] = endHHMM.split(":").map(Number);
-  const cur = now.getHours() * 60 + now.getMinutes();
+
+  let hours = now.getHours();
+  let minutes = now.getMinutes();
+
+  if (timezone) {
+    try {
+      const parts = new Intl.DateTimeFormat("en-GB", {
+        timeZone: timezone,
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      }).formatToParts(now);
+      hours = Number(parts.find((p) => p.type === "hour")?.value ?? hours);
+      minutes = Number(parts.find((p) => p.type === "minute")?.value ?? minutes);
+      if (hours === 24) hours = 0;
+    } catch {
+      // Fallback to local clock if timezone identifier is invalid
+    }
+  }
+
+  const cur = hours * 60 + minutes;
   const start = (sh || 0) * 60 + (sm || 0);
   const end = (eh || 0) * 60 + (em || 0);
   if (start === end) return false;
@@ -158,13 +183,25 @@ export function generateAvailableSlots(
 export function hasBookingOverlap(
   startAtIso: string,
   durationMin: number,
-  existingBookings: { id: string; startAt: string; endAt: string; status: string }[],
-  ignoreBookingId?: string
+  existingBookings: {
+    id: string;
+    startAt: string;
+    endAt: string;
+    status: string;
+    staffName?: string;
+  }[],
+  ignoreBookingId?: string,
+  staffName?: string
 ): boolean {
   const startMs = new Date(startAtIso).getTime();
   const endMs = startMs + durationMin * 60000;
+  const normalizedStaff = staffName?.trim().toLowerCase() || "";
   return existingBookings.some((bk) => {
     if (bk.status === "cancelled" || bk.id === ignoreBookingId) return false;
+    // Different staff members can work simultaneously with zero conflict
+    if (normalizedStaff && bk.staffName && bk.staffName.trim().toLowerCase() !== normalizedStaff) {
+      return false;
+    }
     const bStart = new Date(bk.startAt).getTime();
     const bEnd = new Date(bk.endAt).getTime();
     return startMs < bEnd && endMs > bStart;

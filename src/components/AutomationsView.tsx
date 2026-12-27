@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import {
+  Download,
   Eye,
   LogIn,
   MessageSquare,
@@ -234,6 +235,14 @@ export function AutomationsView({ onOpenOnboarding }: AutomationsViewProps) {
                   )
                 )}
               </div>
+              <div className="flex flex-wrap gap-2 items-center pt-1">
+                <input
+                  value={tpl.metaTemplateName || ""}
+                  onChange={(e) => updateTemplate(tpl.id, { metaTemplateName: e.target.value })}
+                  placeholder="Meta approved template name (e.g. booking_reminder_v1)"
+                  className="flex-1 min-w-[200px] h-8 px-2.5 rounded-lg border border-gray-200 bg-white text-[11px] font-mono text-gray-700"
+                />
+              </div>
               <div className="rounded-xl bg-emerald-50/60 border border-emerald-100 p-2.5 text-[11px] text-emerald-950">
                 <div className="flex items-center gap-1 font-semibold text-emerald-800 mb-0.5">
                   <Eye className="w-3 h-3" />
@@ -413,6 +422,65 @@ export function AutomationsView({ onOpenOnboarding }: AutomationsViewProps) {
                 className="w-full h-10 px-3 rounded-xl border border-gray-300 text-sm"
               />
             </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-1">
+                  Business GSTIN (optional)
+                </label>
+                <input
+                  value={state.workspace.businessGstin || ""}
+                  onChange={(e) => updateWorkspace({ businessGstin: e.target.value.toUpperCase() })}
+                  placeholder="22AAAAA0000A1Z5"
+                  className="w-full h-10 px-3 rounded-xl border border-gray-300 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-1">
+                  Booking Deposit ({state.workspace.currency})
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={state.workspace.depositAmountCents ? state.workspace.depositAmountCents / 100 : ""}
+                  onChange={(e) =>
+                    updateWorkspace({
+                      depositAmountCents: Math.max(0, Math.round((Number(e.target.value) || 0) * 100)),
+                    })
+                  }
+                  placeholder="0 (optional)"
+                  className="w-full h-10 px-3 rounded-xl border border-gray-300 text-xs"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-gray-200 p-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="text-sm font-semibold text-gray-900">Full Workspace Backup</div>
+              <div className="text-xs text-gray-500">
+                Download all customers, bookings, invoices, expenses &amp; templates as JSON.
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const blob = new Blob([JSON.stringify(state, null, 2)], {
+                  type: "application/json",
+                });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = `${state.workspace.slug}-backup.json`;
+                a.click();
+                URL.revokeObjectURL(url);
+                notify("Exported full workspace backup (JSON)");
+              }}
+              className="h-9 px-3.5 rounded-xl border border-gray-200 hover:bg-gray-50 text-gray-800 text-xs font-semibold flex items-center gap-1.5"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export JSON
+            </button>
           </div>
 
           <div className="bg-white rounded-2xl border border-gray-200 p-4 flex flex-wrap items-center justify-between gap-3">
@@ -526,6 +594,30 @@ export function AutomationsView({ onOpenOnboarding }: AutomationsViewProps) {
                         >
                           {log.status}
                         </span>
+                        {log.status === "failed" && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const res = await fetch("/api/whatsapp/send", {
+                                  method: "POST",
+                                  headers: { "Content-Type": "application/json" },
+                                  body: JSON.stringify({
+                                    to: customer?.phone || "",
+                                    message: log.preview,
+                                    idempotencyKey: `retry-${log.id}-${Date.now()}`,
+                                  }),
+                                });
+                                notify(res.ok ? "Retry sent!" : "Retry failed — check API keys");
+                              } catch {
+                                notify("Could not retry message");
+                              }
+                            }}
+                            className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200 hover:bg-teal-100"
+                          >
+                            Retry
+                          </button>
+                        )}
                       </div>
                       <span className="text-[11px] text-gray-400 shrink-0">
                         {formatShortDate(log.sentAt)}, {formatTime(log.sentAt)}
