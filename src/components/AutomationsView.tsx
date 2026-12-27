@@ -16,7 +16,7 @@ import {
   Wand2,
 } from "lucide-react";
 import { useCRM } from "@/lib/store";
-import { formatMoney, formatShortDate, formatTime, renderTemplate, slugify } from "@/lib/format";
+import { formatMoney, formatShortDate, formatTime, getLabels, renderTemplate, slugify } from "@/lib/format";
 import type { MessageChannel, Workspace } from "@/lib/types";
 
 interface AutomationsViewProps {
@@ -450,6 +450,75 @@ export function AutomationsView({ onOpenOnboarding }: AutomationsViewProps) {
                   }
                   placeholder="0 (optional)"
                   className="w-full h-10 px-3 rounded-xl border border-gray-300 text-xs"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-700 mb-1">
+                Team / Staff Members (comma separated)
+              </label>
+              <input
+                value={(state.workspace.staffMembers ?? []).join(", ")}
+                onChange={(e) =>
+                  updateWorkspace({
+                    staffMembers: e.target.value
+                      .split(",")
+                      .map((s) => s.trim())
+                      .filter(Boolean),
+                  })
+                }
+                placeholder="e.g. Asha, Riya, Vikram"
+                className="w-full h-10 px-3 rounded-xl border border-gray-300 text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-700 mb-1.5">
+                Custom Labels (fit any industry)
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                <input
+                  value={getLabels(state.workspace).customerSingular}
+                  onChange={(e) =>
+                    updateWorkspace({
+                      labels: {
+                        ...getLabels(state.workspace),
+                        customerSingular: e.target.value,
+                        customerPlural: e.target.value ? `${e.target.value}s` : "Customers",
+                      },
+                    })
+                  }
+                  placeholder="Client / Patient"
+                  className="h-9 px-2.5 rounded-lg border border-gray-300 text-xs"
+                  title="Customer singular label"
+                />
+                <input
+                  value={getLabels(state.workspace).bookingSingular}
+                  onChange={(e) =>
+                    updateWorkspace({
+                      labels: {
+                        ...getLabels(state.workspace),
+                        bookingSingular: e.target.value,
+                        bookingPlural: e.target.value ? `${e.target.value}s` : "Bookings",
+                      },
+                    })
+                  }
+                  placeholder="Booking / Job"
+                  className="h-9 px-2.5 rounded-lg border border-gray-300 text-xs"
+                  title="Booking singular label"
+                />
+                <input
+                  value={getLabels(state.workspace).staffSingular}
+                  onChange={(e) =>
+                    updateWorkspace({
+                      labels: {
+                        ...getLabels(state.workspace),
+                        staffSingular: e.target.value,
+                      },
+                    })
+                  }
+                  placeholder="Staff / Doctor"
+                  className="h-9 px-2.5 rounded-lg border border-gray-300 text-xs"
+                  title="Staff singular label"
                 />
               </div>
             </div>

@@ -14,6 +14,14 @@ export type TemplateTrigger =
 
 export type MessageChannel = "whatsapp" | "sms";
 
+export interface WorkspaceLabels {
+  customerSingular: string;
+  customerPlural: string;
+  bookingSingular: string;
+  bookingPlural: string;
+  staffSingular: string;
+}
+
 export interface Workspace {
   id: string;
   name: string;
@@ -25,6 +33,8 @@ export interface Workspace {
   upiId: string;
   businessGstin?: string;
   depositAmountCents?: number;
+  staffMembers?: string[];
+  labels?: WorkspaceLabels;
   googleReviewUrl: string;
   quietHoursStart: string; // "21:00"
   quietHoursEnd: string;   // "08:00"
@@ -53,6 +63,10 @@ export interface Customer {
   createdAt: string;
 }
 
+export type DepositStatus = "none" | "pending" | "paid";
+
+export type RecurrenceCadence = "none" | "weekly" | "biweekly" | "monthly";
+
 export interface Booking {
   id: string;
   workspaceId: string;
@@ -64,6 +78,10 @@ export interface Booking {
   status: BookingStatus;
   notes: string;
   source: "owner" | "public_link";
+  depositAmountCents?: number;
+  depositStatus?: DepositStatus;
+  rescheduleToken?: string;
+  recurrenceGroupId?: string;
   createdAt: string;
 }
 

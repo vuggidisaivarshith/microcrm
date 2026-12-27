@@ -102,15 +102,17 @@ export function BookingsView({ onNewBooking }: BookingsViewProps) {
     const service = getService(bk.serviceId);
     if (!customer) return;
     const tpl = state.templates.find((t) => t.trigger === "booking_confirmation");
+    const manageLink = bk.rescheduleToken ? `${getOrigin()}/manage/${bk.rescheduleToken}` : publicUrl;
     const msg = renderTemplate(
       tpl?.body ??
-        "Hi {name}! Your {service} at {business} is confirmed for {date} at {time}.",
+        "Hi {name}! Your {service} at {business} is confirmed for {date} at {time}. Manage: {manageLink}",
       {
         name: customer.name.split(" ")[0],
         business: state.workspace.name,
         service: service?.name ?? "appointment",
         date: formatDateWithDay(bk.startAt),
         time: formatTime(bk.startAt),
+        manageLink,
       }
     );
     window.open(buildWhatsAppUrl(customer.phone, msg), "_blank", "noopener,noreferrer");
@@ -204,6 +206,21 @@ export function BookingsView({ onNewBooking }: BookingsViewProps) {
                   Self-booked
                 </span>
               )}
+              {bk.staffName && (
+                <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-gray-100 text-gray-700">
+                  {bk.staffName}
+                </span>
+              )}
+              {bk.recurrenceGroupId && (
+                <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700">
+                  Recurring
+                </span>
+              )}
+              {bk.depositStatus === "paid" && Boolean(bk.depositAmountCents) && (
+                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">
+                  Deposit {formatMoney(bk.depositAmountCents!, state.workspace.currency)}
+                </span>
+              )}
             </div>
             <div className="text-xs text-gray-600 mt-1">
               {service?.name ?? "Appointment"} · {service?.durationMin ?? 30}m ·{" "}
@@ -225,6 +242,26 @@ export function BookingsView({ onNewBooking }: BookingsViewProps) {
             <MessageCircle className="w-3.5 h-3.5" />
             WhatsApp
           </button>
+
+          {bk.rescheduleToken && (
+            <button
+              type="button"
+              onClick={async () => {
+                const url = `${getOrigin()}/manage/${bk.rescheduleToken}`;
+                try {
+                  await navigator.clipboard.writeText(url);
+                  notify("Self-reschedule link copied!");
+                } catch {
+                  notify(url);
+                }
+              }}
+              className="h-9 px-2.5 rounded-xl border border-gray-200 hover:bg-gray-50 text-gray-600 text-xs font-medium flex items-center gap-1 transition"
+              title="Copy customer self-reschedule link"
+            >
+              <Copy className="w-3.5 h-3.5" />
+              Manage
+            </button>
+          )}
 
           {bk.status === "confirmed" && (
             <>

@@ -5,11 +5,12 @@ import { X, UserPlus, CalendarPlus, ReceiptText, AlertTriangle } from "lucide-re
 import { useCRM } from "@/lib/store";
 import {
   formatMoney,
+  getLabels,
   hasBookingOverlap,
   toLocalDateInputValue,
   toLocalDateTimeInputValue,
 } from "@/lib/format";
-import type { CustomerStatus } from "@/lib/types";
+import type { CustomerStatus, RecurrenceCadence } from "@/lib/types";
 
 export type QuickAddMode = "menu" | "customer" | "booking" | "invoice";
 
@@ -54,7 +55,11 @@ export function QuickAddModal({
   );
   const [bkServiceId, setBkServiceId] = useState(activeServices[0]?.id || "");
   const [bkStart, setBkStart] = useState("");
+  const [bkStaff, setBkStaff] = useState("");
+  const [bkRecurrence, setBkRecurrence] = useState<RecurrenceCadence>("none");
   const [bkNotes, setBkNotes] = useState("");
+  const labels = getLabels(state.workspace);
+  const staffList = state.workspace.staffMembers ?? [];
 
   // Invoice form
   const [invCustomerId, setInvCustomerId] = useState(
@@ -104,7 +109,9 @@ export function QuickAddModal({
       ? hasBookingOverlap(
           new Date(bkStart).toISOString(),
           selectedBookingService.durationMin,
-          state.bookings
+          state.bookings,
+          undefined,
+          bkStaff || undefined
         )
       : false;
 
@@ -116,11 +123,18 @@ export function QuickAddModal({
     addBooking({
       customerId: custId,
       serviceId: svcId,
+      staffName: bkStaff || undefined,
+      recurrence: bkRecurrence,
       startAt: new Date(bkStart).toISOString(),
       notes: bkNotes,
     });
-    notify("Booking scheduled");
+    notify(
+      bkRecurrence === "none"
+        ? `${labels.bookingSingular} scheduled`
+        : `Recurring ${labels.bookingPlural.toLowerCase()} scheduled`
+    );
     setBkNotes("");
+    setBkRecurrence("none");
     onClose();
   };
 
@@ -354,6 +368,47 @@ export function QuickAddModal({
                       <span>Overlaps an existing confirmed booking. You can still save if needed.</span>
                     </div>
                   )}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-gray-700 mb-1">
+                      {labels.staffSingular} (optional)
+                    </label>
+                    {staffList.length > 0 ? (
+                      <select
+                        value={bkStaff}
+                        onChange={(e) => setBkStaff(e.target.value)}
+                        className="w-full h-11 px-3 rounded-xl border border-gray-300 bg-white text-sm"
+                      >
+                        <option value="">Any available</option>
+                        {staffList.map((m) => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        value={bkStaff}
+                        onChange={(e) => setBkStaff(e.target.value)}
+                        placeholder={`e.g. ${labels.staffSingular} name`}
+                        className="w-full h-11 px-3 rounded-xl border border-gray-300 text-sm"
+                      />
+                    )}
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-gray-700 mb-1">Repeat</label>
+                    <select
+                      value={bkRecurrence}
+                      onChange={(e) => setBkRecurrence(e.target.value as RecurrenceCadence)}
+                      className="w-full h-11 px-3 rounded-xl border border-gray-300 bg-white text-sm"
+                    >
+                      <option value="none">Does not repeat</option>
+                      <option value="weekly">Weekly (4 visits)</option>
+                      <option value="biweekly">Bi-weekly (4 visits)</option>
+                      <option value="monthly">Monthly (3 months)</option>
+                    </select>
+                  </div>
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-gray-700 mb-1">Notes</label>

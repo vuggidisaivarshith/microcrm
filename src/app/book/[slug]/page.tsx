@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   Clock,
   MessageCircle,
+  Smartphone,
   Sparkles,
 } from "lucide-react";
 import { useCRM } from "@/lib/store";
@@ -17,6 +18,7 @@ import {
   formatMoney,
   formatTime,
   generateAvailableSlots,
+  getLabels,
   isSameDay,
 } from "@/lib/format";
 
@@ -28,9 +30,16 @@ export default function PublicBookingPage() {
   const [daysList, setDaysList] = useState<Date[]>([]);
   const [selectedDay, setSelectedDay] = useState<Date | null>(null);
   const [selectedSlotIso, setSelectedSlotIso] = useState("");
+  const [selectedStaff, setSelectedStaff] = useState("");
+  const [depositPaidConfirmed, setDepositPaidConfirmed] = useState(false);
+  const [honeypot, setHoneypot] = useState("");
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [notes, setNotes] = useState("");
+  const labels = getLabels(state.workspace);
+  const staffList = state.workspace.staffMembers ?? [];
+  const depositCents = state.workspace.depositAmountCents ?? 0;
+  const requiresDeposit = depositCents > 0;
   const [confirmedBooking, setConfirmedBooking] = useState<{
     serviceName: string;
     startAt: string;
@@ -66,7 +75,9 @@ export default function PublicBookingPage() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (honeypot.trim().length > 0) return;
     if (!name.trim() || !phone.trim() || !effectiveServiceId || !selectedSlotIso) return;
+    if (requiresDeposit && !depositPaidConfirmed) return;
 
     const cleanPhone = phone.replace(/\D/g, "");
     const existing = state.customers.find(
@@ -84,6 +95,9 @@ export default function PublicBookingPage() {
     addBooking({
       customerId: customer.id,
       serviceId: effectiveServiceId,
+      staffName: selectedStaff || undefined,
+      depositAmountCents: requiresDeposit ? depositCents : 0,
+      depositStatus: requiresDeposit ? (depositPaidConfirmed ? "paid" : "pending") : "none",
       startAt: selectedSlotIso,
       notes,
       source: "public_link",
@@ -307,13 +321,75 @@ export default function PublicBookingPage() {
                   />
                 </div>
 
+                {staffList.length > 0 && (
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 mb-2">
+                      Preferred {labels.staffSingular} (optional)
+                    </label>
+                    <select
+                      value={selectedStaff}
+                      onChange={(e) => setSelectedStaff(e.target.value)}
+                      className="w-full h-11 px-3 rounded-xl border border-gray-300 bg-white text-sm"
+                    >
+                      <option value="">Any available</option>
+                      {staffList.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {/* Hidden Honeypot against spam bots */}
+                <input
+                  type="text"
+                  value={honeypot}
+                  onChange={(e) => setHoneypot(e.target.value)}
+                  className="hidden"
+                  tabIndex={-1}
+                  autoComplete="off"
+                  aria-hidden="true"
+                />
+
+                {requiresDeposit && (
+                  <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 space-y-2.5">
+                    <div className="text-xs font-semibold text-amber-900">
+                      Booking Deposit Required:{" "}
+                      {formatMoney(depositCents, state.workspace.currency)}
+                    </div>
+                    {state.workspace.upiId && state.workspace.currency === "INR" && (
+                      <a
+                        href={`upi://pay?pa=${encodeURIComponent(state.workspace.upiId)}&pn=${encodeURIComponent(state.workspace.name)}&am=${(depositCents / 100).toFixed(2)}&cu=INR&tn=${encodeURIComponent(`Booking deposit`)}`}
+                        className="w-full h-10 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5"
+                      >
+                        <Smartphone className="w-3.5 h-3.5" />
+                        Pay {formatMoney(depositCents, state.workspace.currency)} via UPI
+                      </a>
+                    )}
+                    <label className="flex items-center gap-2 text-xs text-amber-900 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={depositPaidConfirmed}
+                        onChange={(e) => setDepositPaidConfirmed(e.target.checked)}
+                        className="rounded border-amber-300 text-teal-700"
+                      />
+                      I&apos;ve paid the deposit — lock my slot
+                    </label>
+                  </div>
+                )}
+
                 <button
                   type="submit"
-                  disabled={!selectedSlotIso}
+                  disabled={!selectedSlotIso || (requiresDeposit && !depositPaidConfirmed)}
                   className="w-full h-12 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:bg-gray-300 disabled:cursor-not-allowed text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-sm transition"
                 >
                   <CalendarCheck className="w-4 h-4" />
-                  {selectedSlotIso ? "Confirm Appointment" : "Select a Time Slot First"}
+                  {!selectedSlotIso
+                    ? "Select a Time Slot First"
+                    : requiresDeposit && !depositPaidConfirmed
+                    ? "Confirm Deposit Above"
+                    : "Confirm Appointment"}
                 </button>
                 <p className="text-[11px] text-center text-gray-400">
                   No account required · Powered by PocketDesk

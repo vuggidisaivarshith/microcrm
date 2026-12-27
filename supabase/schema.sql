@@ -180,3 +180,68 @@ create policy "members_manage_templates" on public.message_templates
   for all using (public.is_workspace_member(workspace_id));
 create policy "members_manage_logs" on public.message_logs
   for all using (public.is_workspace_member(workspace_id));
+
+-- --- Universal Pilot Launch Additive Migrations ---
+
+-- Expenses table (syncs Money -> Expenses & Net Profit)
+create table if not exists public.expenses (
+  id uuid primary key default gen_random_uuid(),
+  workspace_id uuid not null references public.workspaces(id) on delete cascade,
+  category text not null default 'other',
+  description text not null,
+  amount_cents integer not null default 0,
+  spent_on date not null default current_date,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+alter table public.expenses enable row level security;
+create policy "members_manage_expenses" on public.expenses
+  for all using (public.is_workspace_member(workspace_id));
+
+-- Additive columns for staff, deposits, self-reschedule & recurring bookings
+alter table public.bookings
+  add column if not exists staff_name text,
+  add column if not exists deposit_amount_cents integer default 0,
+  add column if not exists deposit_status text default 'none',
+  add column if not exists reschedule_token text unique,
+  add column if not exists recurrence_group_id text,
+  add column if not exists updated_at timestamptz not null default now();
+
+alter table public.invoices
+  add column if not exists tax_rate_pct numeric default 0,
+  add column if not exists customer_gstin text,
+  add column if not exists updated_at timestamptz not null default now();
+
+alter table public.customers
+  add column if not exists updated_at timestamptz not null default now();
+
+alter table public.services
+  add column if not exists updated_at timestamptz not null default now();
+
+-- Updated-at trigger helper for last-write-wins conflict safety
+create or replace function public.set_updated_at()
+returns trigger
+language plpgsql
+as $$
+begin
+  new.updated_at = now();
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_bookings_updated_at on public.bookings;
+create trigger trg_bookings_updated_at before update on public.bookings
+  for each row execute function public.set_updated_at();
+
+drop trigger if exists trg_invoices_updated_at on public.invoices;
+create trigger trg_invoices_updated_at before update on public.invoices
+  for each row execute function public.set_updated_at();
+
+drop trigger if exists trg_customers_updated_at on public.customers;
+create trigger trg_customers_updated_at before update on public.customers
+  for each row execute function public.set_updated_at();
+
+drop trigger if exists trg_expenses_updated_at on public.expenses;
+create trigger trg_expenses_updated_at before update on public.expenses
+  for each row execute function public.set_updated_at();

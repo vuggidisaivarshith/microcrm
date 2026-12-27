@@ -1,4 +1,4 @@
-import type { Workspace } from "./types";
+import type { RecurrenceCadence, Workspace, WorkspaceLabels } from "./types";
 
 const CURRENCY_LOCALE: Record<Workspace["currency"], string> = {
   INR: "en-IN",
@@ -218,6 +218,47 @@ export function getWeekDays(anchor: Date): Date[] {
     const d = new Date(start);
     d.setDate(start.getDate() + i);
     return d;
+  });
+}
+
+const FALLBACK_LABELS: WorkspaceLabels = {
+  customerSingular: "Customer",
+  customerPlural: "Customers",
+  bookingSingular: "Booking",
+  bookingPlural: "Bookings",
+  staffSingular: "Staff",
+};
+
+export function getLabels(workspace?: Partial<Workspace>): WorkspaceLabels {
+  return {
+    customerSingular: workspace?.labels?.customerSingular?.trim() || FALLBACK_LABELS.customerSingular,
+    customerPlural: workspace?.labels?.customerPlural?.trim() || FALLBACK_LABELS.customerPlural,
+    bookingSingular: workspace?.labels?.bookingSingular?.trim() || FALLBACK_LABELS.bookingSingular,
+    bookingPlural: workspace?.labels?.bookingPlural?.trim() || FALLBACK_LABELS.bookingPlural,
+    staffSingular: workspace?.labels?.staffSingular?.trim() || FALLBACK_LABELS.staffSingular,
+  };
+}
+
+export function generateRescheduleToken(): string {
+  const rand = Math.random().toString(36).slice(2, 10);
+  const ts = Date.now().toString(36).slice(-4);
+  return `mng-${ts}${rand}`;
+}
+
+export function generateRecurringDates(
+  startAtIso: string,
+  cadence: RecurrenceCadence = "none"
+): string[] {
+  const base = new Date(startAtIso);
+  if (cadence === "none") return [base.toISOString()];
+
+  const count = cadence === "monthly" ? 3 : 4;
+  return Array.from({ length: count }, (_, idx) => {
+    const dt = new Date(base);
+    if (cadence === "weekly") dt.setDate(base.getDate() + idx * 7);
+    else if (cadence === "biweekly") dt.setDate(base.getDate() + idx * 14);
+    else if (cadence === "monthly") dt.setMonth(base.getMonth() + idx);
+    return dt.toISOString();
   });
 }
 

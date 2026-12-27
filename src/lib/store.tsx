@@ -7,6 +7,7 @@ import type {
   CRMState,
   Customer,
   CustomerStatus,
+  DepositStatus,
   Expense,
   FollowUpItem,
   Invoice,
@@ -15,18 +16,37 @@ import type {
   MessageChannel,
   MessageLog,
   MessageTemplate,
+  RecurrenceCadence,
   Service,
   TemplateTrigger,
   Workspace,
+  WorkspaceLabels,
 } from "./types";
 import { createSeedState } from "./seed";
 import { VERTICAL_PRESETS } from "./verticals";
-import { loadWorkspaceFromSupabase } from "./supabase/sync";
+import {
+  deleteCustomerRemote,
+  deleteExpenseRemote,
+  deleteInvoiceRemote,
+  deleteServiceRemote,
+  flushPendingMutations,
+  loadWorkspaceFromSupabase,
+  syncBooking,
+  syncCustomer,
+  syncExpense,
+  syncInvoice,
+  syncMessageLog,
+  syncService,
+  syncTemplate,
+  syncWorkspace,
+} from "./supabase/sync";
 import {
   formatDateWithDay,
   formatMoney,
   formatShortDate,
   formatTime,
+  generateRecurringDates,
+  generateRescheduleToken,
   isSameDay,
   isWithinQuietHours,
   renderTemplate,
@@ -78,6 +98,9 @@ interface CRMContextValue {
     staffName?: string;
     notes?: string;
     source?: "owner" | "public_link";
+    depositAmountCents?: number;
+    depositStatus?: DepositStatus;
+    recurrence?: RecurrenceCadence;
   }) => Booking;
   updateBookingStatus: (id: string, status: BookingStatus) => void;
   updateBooking: (id: string, patch: Partial<Booking>) => void;
@@ -121,6 +144,7 @@ interface CRMContextValue {
     phone: string;
     currency: Workspace["currency"];
     workingHours: string;
+    labels?: WorkspaceLabels;
   }) => void;
   resetSampleData: () => void;
   clearAllData: () => void;
@@ -227,6 +251,17 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener("storage", onStorage);
   }, []);
 
+  // Flush queued offline mutations whenever connectivity returns
+  useEffect(() => {
+    const onOnline = async () => {
+      if (dataSource !== "supabase") return;
+      const res = await flushPendingMutations();
+      if (res.flushed > 0) notify(`Synced ${res.flushed} offline change(s)`);
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, [dataSource]);
+
   const notify = (msg: string, undo?: () => void) => {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     setToastState({
@@ -257,21 +292,26 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
       createdAt: new Date().toISOString(),
     };
     setState((prev) => ({ ...prev, customers: [customer, ...prev.customers] }));
+    if (dataSource === "supabase") void syncCustomer(customer);
     return customer;
   };
 
   const updateCustomer: CRMContextValue["updateCustomer"] = (id, patch) => {
-    setState((prev) => ({
-      ...prev,
-      customers: prev.customers.map((c) => (c.id === id ? { ...c, ...patch } : c)),
-    }));
+    setState((prev) => {
+      const updated = prev.customers.map((c) => (c.id === id ? { ...c, ...patch } : c));
+      const target = updated.find((c) => c.id === id);
+      if (dataSource === "supabase" && target) void syncCustomer(target);
+      return { ...prev, customers: updated };
+    });
   };
 
   const updateBooking: CRMContextValue["updateBooking"] = (id, patch) => {
-    setState((prev) => ({
-      ...prev,
-      bookings: prev.bookings.map((b) => (b.id === id ? { ...b, ...patch } : b)),
-    }));
+    setState((prev) => {
+      const bookings = prev.bookings.map((b) => (b.id === id ? { ...b, ...patch } : b));
+      const target = bookings.find((b) => b.id === id);
+      if (dataSource === "supabase" && target) void syncBooking(target);
+      return { ...prev, bookings };
+    });
   };
 
   const deleteCustomer: CRMContextValue["deleteCustomer"] = (id) => {
@@ -282,6 +322,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
       bookings: prev.bookings.filter((b) => b.customerId !== id),
       invoices: prev.invoices.filter((inv) => inv.customerId !== id),
     }));
+    if (dataSource === "supabase") void deleteCustomerRemote(id);
     const target = snapshot.customers.find((c) => c.id === id);
     notify(`Deleted ${target?.name ?? "customer"}`, () => {
       setState(snapshot);
@@ -299,14 +340,17 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
       active: true,
     };
     setState((prev) => ({ ...prev, services: [...prev.services, service] }));
+    if (dataSource === "supabase") void syncService(service);
     return service;
   };
 
   const toggleService: CRMContextValue["toggleService"] = (id) => {
-    setState((prev) => ({
-      ...prev,
-      services: prev.services.map((s) => (s.id === id ? { ...s, active: !s.active } : s)),
-    }));
+    setState((prev) => {
+      const services = prev.services.map((s) => (s.id === id ? { ...s, active: !s.active } : s));
+      const target = services.find((s) => s.id === id);
+      if (dataSource === "supabase" && target) void syncService(target);
+      return { ...prev, services };
+    });
   };
 
   const deleteService: CRMContextValue["deleteService"] = (id) => {
@@ -314,35 +358,51 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
       ...prev,
       services: prev.services.filter((s) => s.id !== id),
     }));
+    if (dataSource === "supabase") void deleteServiceRemote(id);
   };
 
   const addBooking: CRMContextValue["addBooking"] = (input) => {
     const service = state.services.find((s) => s.id === input.serviceId);
-    const start = new Date(input.startAt);
-    const end = new Date(start.getTime() + (service?.durationMin ?? 30) * 60000);
-    const booking: Booking = {
-      id: uid("bk"),
-      workspaceId: state.workspace.id,
-      customerId: input.customerId,
-      serviceId: input.serviceId,
-      staffName: input.staffName?.trim() || undefined,
-      startAt: start.toISOString(),
-      endAt: end.toISOString(),
-      status: "confirmed",
-      notes: input.notes?.trim() ?? "",
-      source: input.source ?? "owner",
-      createdAt: new Date().toISOString(),
-    };
+    const dates = generateRecurringDates(input.startAt, input.recurrence ?? "none");
+    const groupId = dates.length > 1 ? uid("rec") : undefined;
+
+    const created: Booking[] = dates.map((iso) => {
+      const start = new Date(iso);
+      const end = new Date(start.getTime() + (service?.durationMin ?? 30) * 60000);
+      return {
+        id: uid("bk"),
+        workspaceId: state.workspace.id,
+        customerId: input.customerId,
+        serviceId: state.services.some((s) => s.id === input.serviceId)
+          ? input.serviceId
+          : state.services[0]?.id ?? input.serviceId,
+        staffName: input.staffName?.trim() || undefined,
+        startAt: start.toISOString(),
+        endAt: end.toISOString(),
+        status: "confirmed",
+        notes: input.notes?.trim() ?? "",
+        source: input.source ?? "owner",
+        depositAmountCents: input.depositAmountCents ?? 0,
+        depositStatus: input.depositStatus ?? "none",
+        rescheduleToken: generateRescheduleToken(),
+        recurrenceGroupId: groupId,
+        createdAt: new Date().toISOString(),
+      };
+    });
+
     setState((prev) => ({
       ...prev,
-      bookings: [...prev.bookings, booking].sort(
+      bookings: [...prev.bookings, ...created].sort(
         (a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime()
       ),
       customers: prev.customers.map((c) =>
         c.id === input.customerId && c.status === "lead" ? { ...c, status: "booked" } : c
       ),
     }));
-    return booking;
+    if (dataSource === "supabase") {
+      created.forEach((bk) => void syncBooking(bk));
+    }
+    return created[0];
   };
 
   const updateBookingStatus: CRMContextValue["updateBookingStatus"] = (id, status) => {
@@ -421,14 +481,17 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
       paidAt: initialStatus === "paid" ? new Date().toISOString() : null,
     };
     setState((prev) => ({ ...prev, invoices: [invoice, ...prev.invoices] }));
+    if (dataSource === "supabase") void syncInvoice(invoice);
     return invoice;
   };
 
   const updateInvoice: CRMContextValue["updateInvoice"] = (id, patch) => {
-    setState((prev) => ({
-      ...prev,
-      invoices: prev.invoices.map((inv) => (inv.id === id ? { ...inv, ...patch } : inv)),
-    }));
+    setState((prev) => {
+      const updated = prev.invoices.map((inv) => (inv.id === id ? { ...inv, ...patch } : inv));
+      const target = updated.find((i) => i.id === id);
+      if (dataSource === "supabase" && target) void syncInvoice(target);
+      return { ...prev, invoices: updated };
+    });
   };
 
   const updateInvoiceStatus: CRMContextValue["updateInvoiceStatus"] = (id, status) => {
@@ -453,6 +516,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
       ...prev,
       invoices: prev.invoices.filter((inv) => inv.id !== id),
     }));
+    if (dataSource === "supabase") void deleteInvoiceRemote(id);
     notify(`Deleted ${target?.invoiceNumber ?? "invoice"}`, () => {
       setState((prev) => ({ ...prev, invoices: snapshot }));
       notify("Invoice restored");
@@ -470,6 +534,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
       createdAt: new Date().toISOString(),
     };
     setState((prev) => ({ ...prev, expenses: [expense, ...(prev.expenses ?? [])] }));
+    if (dataSource === "supabase") void syncExpense(expense);
     return expense;
   };
 
@@ -479,6 +544,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
       ...prev,
       expenses: (prev.expenses ?? []).filter((e) => e.id !== id),
     }));
+    if (dataSource === "supabase") void deleteExpenseRemote(id);
     notify("Expense deleted", () => {
       setState((prev) => ({ ...prev, expenses: snapshot }));
       notify("Expense restored");
@@ -486,10 +552,12 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
   };
 
   const updateTemplate: CRMContextValue["updateTemplate"] = (id, patch) => {
-    setState((prev) => ({
-      ...prev,
-      templates: prev.templates.map((t) => (t.id === id ? { ...t, ...patch } : t)),
-    }));
+    setState((prev) => {
+      const updated = prev.templates.map((t) => (t.id === id ? { ...t, ...patch } : t));
+      const target = updated.find((t) => t.id === id);
+      if (dataSource === "supabase" && target) void syncTemplate(prev.workspace.id, target);
+      return { ...prev, templates: updated };
+    });
   };
 
   const logMessage: CRMContextValue["logMessage"] = (input) => {
@@ -505,17 +573,21 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
       sentAt: new Date().toISOString(),
     };
     setState((prev) => ({ ...prev, messageLogs: [entry, ...prev.messageLogs] }));
+    if (dataSource === "supabase") void syncMessageLog(entry);
   };
 
   const updateWorkspace: CRMContextValue["updateWorkspace"] = (patch) => {
-    setState((prev) => ({ ...prev, workspace: { ...prev.workspace, ...patch } }));
+    setState((prev) => {
+      const ws = { ...prev.workspace, ...patch };
+      if (dataSource === "supabase") void syncWorkspace(ws);
+      return { ...prev, workspace: ws };
+    });
   };
 
   const applyVerticalPreset: CRMContextValue["applyVerticalPreset"] = (input) => {
     const preset = VERTICAL_PRESETS.find((v) => v.id === input.businessType) ?? VERTICAL_PRESETS[0];
-    setState((prev) => ({
-      ...prev,
-      workspace: {
+    setState((prev) => {
+      const nextWs: Workspace = {
         ...prev.workspace,
         name: input.businessName.trim() || preset.sampleName,
         slug: slugify(input.businessName.trim() || preset.sampleName),
@@ -523,17 +595,23 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
         phone: input.phone.trim() || prev.workspace.phone,
         currency: input.currency,
         workingHours: input.workingHours.trim() || preset.defaultHours,
-      },
-      services: preset.services.map((s) => ({
-        ...s,
-        id: uid("svc"),
-        workspaceId: prev.workspace.id,
-      })),
-      templates: prev.templates.map((t) => {
-        const match = preset.templates.find((pt) => pt.trigger === t.trigger);
-        return match ? { ...t, body: match.body } : t;
-      }),
-    }));
+        labels: input.labels ?? preset.labels,
+      };
+      if (dataSource === "supabase") void syncWorkspace(nextWs);
+      return {
+        ...prev,
+        workspace: nextWs,
+        services: preset.services.map((s) => {
+          const svc = { ...s, id: uid("svc"), workspaceId: prev.workspace.id };
+          if (dataSource === "supabase") void syncService(svc);
+          return svc;
+        }),
+        templates: prev.templates.map((t) => {
+          const match = preset.templates.find((pt) => pt.trigger === t.trigger);
+          return match ? { ...t, body: match.body } : t;
+        }),
+      };
+    });
     notify(`Loaded ${preset.label} preset!`);
   };
 
